@@ -4,10 +4,12 @@
 #   scripts/e2e.sh curl <path> [curl args...]   authenticated request to the running instance
 #   scripts/e2e.sh down               stop the processes
 # State (pids, logs, cookie jar) lives in .e2e/ in the current checkout.
+# The e2e server uses a throwaway login (admin / test-password), never the real one.
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 STATE="$ROOT/.e2e"
-BIN="${HOMESOLAR_CACHE:-$HOME/.cache/homesolar}/target/debug"
+. "$(dirname "$0")/lib.sh"
+BIN="$HS_TARGET/debug"
 mkdir -p "$STATE"
 cmd="${1:-}"; shift || true
 case "$cmd" in
@@ -23,7 +25,7 @@ case "$cmd" in
     docker exec homesolar-devdb psql -U homesolar -qc "DROP DATABASE IF EXISTS \"$db\" WITH (FORCE)" >/dev/null 2>&1 || true
     url="$("$ROOT/scripts/devdb" "$db")"
     export DATABASE_URL="$url" HTTP_PORT="$port" SIMULATOR=1 POLL_INTERVAL_S="${POLL_INTERVAL_S:-2}" \
-      TZ="${TZ:-Australia/Perth}" WEB_DIR="$ROOT/web/dist" REGISTERS_FILE="$ROOT/registers.yaml" MAX_DB_GB="${MAX_DB_GB:-10}"
+      TZ="${TZ:-Australia/Perth}" ADMIN_USER=admin ADMIN_PASSWORD=test-password WEB_DIR="$ROOT/web/dist" REGISTERS_FILE="$ROOT/registers.yaml" MAX_DB_GB="${MAX_DB_GB:-10}"
     cd "$ROOT"
     nohup "$STATE/server" </dev/null >"$STATE/server.log" 2>&1 &
     echo $! >"$STATE/server.pid"

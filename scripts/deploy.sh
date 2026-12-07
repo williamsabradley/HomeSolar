@@ -1,0 +1,59 @@
+#!/usr/bin/env bash
+# Deploy the current checkout to the live site (~/homesolar-run, port 9000) with smoke test + rollback.
+#   scripts/deploy.sh            build + deploy + smoke test
+#   scripts/deploy.sh --no-build deploy already-built artifacts
+# Uses debug binaries (deps are built with opt-level=1) so each deploy is an incremental build on this
+# 1-CPU host; the final Docker image uses --release.
+set -euo pipefail
+. "$(dirname "$0")/lib.sh"
+RUN="${HOMESOLAR_RUN:-$HOME/homesolar-run}"
+PUBLIC_URL="${PUBLIC_URL:-https://solar.intelligentapc.com}"
+cd "$HS_ROOT"
+if [ "${1:-}" != "--no-build" ]; then
+  [ -d web/node_modules ] || scripts/npm install --no-audit --no-fund >/dev/null
+  scripts/npm run build >/dev/null
+  scripts/cargo build -q 2>&1 | grep -v '^warning' || true
+fi
+BIN="$HS_TARGET/debug"
+[ -x "$BIN/server" ] && [ -x "$BIN/collector" ] || { echo "binaries missing in $BIN" >&2; exit 1; }
+
+# Stage new release next to the current one, keeping the previous for rollback.
+rm -rf "$RUN/bin.prev" "$RUN/web.prev"
+[ -d "$RUN/bin" ] && cp -a "$RUN/bin" "$RUN/bin.prev"
+[ -d "$RUN/web" ] && cp -a "$RUN/web" "$RUN/web.prev"
+[ -f "$RUN/registers.yaml" ] && cp "$RUN/registers.yaml" "$RUN/registers.yaml.prev"
+mkdir -p "$RUN/bin"
+cp "$BIN/server" "$BIN/collector" "$RUN/bin/"
+rm -rf "$RUN/web" && cp -a web/dist "$RUN/web"
+cp registers.yaml "$RUN/registers.yaml"
+git rev-parse --short HEAD > "$RUN/VERSION"
+
+smoke() {
+  local jar; jar="$(mktemp)"
+  for _ in $(seq 60); do curl -sf localhost:9000/api/health >/dev/null && break; sleep 2; done
+  curl -sf localhost:9000/api/health >/dev/null || return 1
+  curl -sf -c "$jar" -H 'content-type: application/json' \
+    --data-binary @<(set -a; . "$RUN/env"; printf '{"username":"%s","password":"%s"}' "$ADMIN_USER" "$ADMIN_PASSWORD") localhost:9000/api/auth/login >/dev/null || return 1
+  sleep 15   # let the collector complete a few polls
+  local st; st="$(curl -sf -b "$jar" localhost:9000/api/collector/status)" || return 1
+  echo "collector: $st"
+  local n; n="$(curl -sf -b "$jar" localhost:9000/api/live/latest | grep -o '"tag_id"' | wc -l)"
+  echo "live tags: $n"
+  [ "$n" -gt 0 ] || return 1
+  curl -sf -o /dev/null "$PUBLIC_URL/api/health" && echo "public: $PUBLIC_URL OK" || echo "WARNING: $PUBLIC_URL not reachable"
+  rm -f "$jar"
+}
+
+"$RUN/start.sh"
+if smoke; then
+  echo "deployed $(cat "$RUN/VERSION")"
+else
+  echo "SMOKE TEST FAILED — rolling back" >&2
+  tail -20 "$RUN/logs/server.log" >&2
+  if [ -d "$RUN/bin.prev" ]; then
+    rm -rf "$RUN/bin" "$RUN/web"; mv "$RUN/bin.prev" "$RUN/bin"; mv "$RUN/web.prev" "$RUN/web"
+    [ -f "$RUN/registers.yaml.prev" ] && mv "$RUN/registers.yaml.prev" "$RUN/registers.yaml"
+    "$RUN/start.sh"
+  fi
+  exit 1
+fi
