@@ -12,7 +12,7 @@ registers:
   # --- 1. Essential (verified) ---
   - { key: inverter_status,   name: Inverter Status,        grp: essential, address: 0,   dtype: u16, scale: 1,   unit: "",   kind: state,   verified: true }
   - { key: pv_power,          name: Solar DC Power,         grp: essential, address: 1,   dtype: u32, scale: 0.1, unit: W,    kind: gauge,   verified: true }
-  - { key: ac_power,          name: Solar AC Power,         grp: essential, address: 35,  dtype: u32, scale: 0.1, unit: W,    kind: gauge,   verified: true }
+  - { key: ac_power,          name: Solar AC Power,         grp: essential, address: 35,  dtype: i32, scale: 0.1, unit: W,    kind: gauge,   verified: true }
   - { key: gen_today,         name: Daily Generation,       grp: essential, address: 53,  dtype: u32, scale: 0.1, unit: kWh,  kind: daily,   verified: true }
   - { key: gen_total,         name: Lifetime Generation,    grp: essential, address: 55,  dtype: u32, scale: 0.1, unit: kWh,  kind: counter, verified: true }
   - { key: inverter_temp,     name: Inverter Temperature,   grp: essential, address: 93,  dtype: u16, scale: 0.1, unit: "°C", kind: gauge,   verified: true }
