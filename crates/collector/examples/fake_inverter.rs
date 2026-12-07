@@ -35,7 +35,14 @@ async fn main() -> anyhow::Result<()> {
             expression: None,
         })
         .collect();
-    let state = State::new(Registers::default());
+    // Like a real inverter, whole register ranges exist (unused ones read 0); anything
+    // beyond them is an illegal address.
+    let mut regs = Registers::default();
+    for a in (0..=124).chain(1000..=1124) {
+        regs.input.insert(a, 0);
+        regs.holding.insert(a, 0);
+    }
+    let state = State::new(regs);
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
     println!(
         "fake inverter on port {port} serving {} registers",

@@ -88,6 +88,17 @@ async fn start(state: State) -> (u16, tokio::task::JoinHandle<std::io::Result<()
     (port, fake::spawn(listener, state))
 }
 
+/// Bind `port` again after the old listener was aborted (its drop is asynchronous).
+async fn rebind(port: u16) -> TcpListener {
+    for _ in 0..50 {
+        if let Ok(l) = TcpListener::bind(("127.0.0.1", port)).await {
+            return l;
+        }
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+    panic!("could not rebind port {port}");
+}
+
 fn approx(m: &HashMap<i32, f64>, id: i32, want: f64) {
     let got = *m
         .get(&id)
@@ -123,19 +134,20 @@ async fn reads_and_decodes_with_illegal_block_skipped() {
     assert_eq!(out.invalid, 2);
     // Illegal address block reported, its tags absent, connection kept.
     assert!(!m.contains_key(&13) && !m.contains_key(&14));
-    assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
-    assert_eq!(out.errors[0].block, "fc4 500+3");
-    assert!(
-        out.errors[0]
-            .error
-            .to_lowercase()
-            .contains("illegal data address"),
-        "{}",
-        out.errors[0].error
-    );
-    // The same connection still works.
+    // The failed block fc4 500+3 is retried tag by tag; both tags are rejected.
+    let blocks: Vec<&str> = out.errors.iter().map(|e| e.block.as_str()).collect();
+    assert_eq!(blocks, vec!["fc4 500+1 (t13)", "fc4 501+2 (t14)"]);
+    for e in &out.errors {
+        assert!(
+            e.error.to_lowercase().contains("illegal data address"),
+            "{}",
+            e.error
+        );
+    }
+    // The same connection still works; rejected tags are remembered (still reported).
     let again = c.read_tags(&tags).await.unwrap();
     assert_eq!(again.values, out.values);
+    assert_eq!(again.errors, out.errors);
     assert_eq!(c.read_raw(4, 0, 3).await.unwrap(), Ok(vec![1, 1, 0x86A0]));
     server.abort();
 }
@@ -158,7 +170,7 @@ async fn poller_reconnects_with_backoff_and_reports_failures() {
     let poll = p.poll(&target, Utc::now(), &tags).await;
     assert!(poll.error.is_none(), "{:?}", poll.error);
     assert_eq!(poll.values.len(), 10);
-    assert_eq!(poll.errors.len(), 1);
+    assert_eq!(poll.errors.len(), 2);
     assert!(p.connected());
     assert_eq!(p.consecutive_failures, 0);
 
@@ -185,8 +197,8 @@ async fn poller_reconnects_with_backoff_and_reports_failures() {
     );
     assert_eq!(p.consecutive_failures, 2);
 
-    // After the backoff the connect is refused.
-    tokio::time::sleep(Duration::from_millis(250)).await;
+    // After the backoff (200 ms) the connect is refused.
+    tokio::time::sleep(Duration::from_millis(400)).await;
     let poll = p.poll(&target, Utc::now(), &tags).await;
     assert!(
         poll.error.as_deref().unwrap().contains("connect"),
@@ -197,9 +209,9 @@ async fn poller_reconnects_with_backoff_and_reports_failures() {
 
     // Server comes back on the same port: reconnect after the (doubled) backoff.
     state.set_mute(false);
-    let listener = TcpListener::bind(("127.0.0.1", port)).await.unwrap();
+    let listener = rebind(port).await;
     let server = fake::spawn(listener, state.clone());
-    tokio::time::sleep(Duration::from_millis(450)).await;
+    tokio::time::sleep(Duration::from_millis(800)).await; // backoff is now 400 ms
     let poll = p.poll(&target, Utc::now(), &tags).await;
     assert!(poll.error.is_none(), "{:?}", poll.error);
     assert_eq!(poll.values.len(), 10);
@@ -233,11 +245,32 @@ async fn all_blocks_illegal_is_a_failed_poll() {
         poll.error
             .as_deref()
             .unwrap()
-            .starts_with("all 4 blocks failed"),
+            .starts_with("no data: 14 reads failed"),
         "{:?}",
         poll.error
     );
     assert!(p.connected(), "exceptions must not drop the connection");
     assert_eq!(p.consecutive_failures, 1);
+    server.abort();
+}
+
+#[tokio::test]
+async fn unsupported_gap_falls_back_to_single_reads() {
+    // Only 200 and 205 exist; the planner merges them into fc4 200+6 which the device
+    // rejects because 201..=204 are unsupported.
+    let mut r = Registers::default();
+    r.input.extend([(200, 11), (205, 22)]);
+    let (port, server) = start(State::new(r)).await;
+    let tags = vec![
+        tag(1, 4, 200, "u16", 1.0, "gauge"),
+        tag(2, 4, 205, "u16", 1.0, "gauge"),
+    ];
+    assert_eq!(collector::modbus::plan_blocks(&tags).len(), 1);
+    let mut c = Client::connect("127.0.0.1", port, 1, opts()).await.unwrap();
+    for _ in 0..3 {
+        let out = c.read_tags(&tags).await.unwrap();
+        assert_eq!(out.values, vec![(1, 11.0), (2, 22.0)]);
+        assert!(out.errors.is_empty(), "{:?}", out.errors);
+    }
     server.abort();
 }

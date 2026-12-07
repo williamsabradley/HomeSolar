@@ -43,8 +43,13 @@ impl Registers {
         } else {
             &mut self.input
         };
+        let Ok(base) = u16::try_from(tag.address) else {
+            return;
+        };
         for (i, w) in words.into_iter().enumerate() {
-            map.insert(tag.address as u16 + i as u16, w);
+            if let Some(a) = base.checked_add(i as u16) {
+                map.insert(a, w);
+            }
         }
     }
 }

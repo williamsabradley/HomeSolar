@@ -3,6 +3,7 @@
 //!
 //! Polls are aligned to wall-clock multiples of the poll interval. Settings (`modbus` key) are
 //! re-read every second while waiting, so a new host/port/unit/simulator takes effect at once.
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
 use chrono::Utc;
@@ -13,6 +14,8 @@ use common::registers::{Tag, TAG_COLUMNS};
 use common::settings::{self, ModbusSettings};
 use common::Config;
 use sqlx::PgPool;
+
+static SETTINGS_WARNED: AtomicBool = AtomicBool::new(false);
 
 /// Effective settings for the next poll.
 #[derive(Debug, Clone, PartialEq)]
@@ -35,23 +38,40 @@ async fn load_live(pool: &PgPool, cfg: &Config, prev: Option<&Live>) -> Live {
     let raw: Option<serde_json::Value> = match settings::get(pool, settings::MODBUS).await {
         Ok(v) => v,
         Err(e) => {
-            tracing::warn!("reading modbus settings failed: {e:#}");
+            // Called every second while waiting: only warn once per outage.
+            if prev.is_none() || !SETTINGS_WARNED.swap(true, Ordering::Relaxed) {
+                tracing::warn!("reading modbus settings failed: {e:#}");
+            }
             if let Some(p) = prev {
                 return p.clone();
             }
             None
         }
     };
-    let ms: ModbusSettings = raw
-        .as_ref()
-        .and_then(|v| serde_json::from_value(v.clone()).ok())
-        .unwrap_or_else(|| ModbusSettings {
-            host: cfg.modbus_host.clone(),
-            port: cfg.modbus_port,
-            unit_id: cfg.modbus_unit_id,
-            poll_interval_s: cfg.poll_interval_s,
-            simulator: cfg.simulator || cfg.modbus_host.is_empty(),
-        });
+    if raw.is_some() {
+        SETTINGS_WARNED.store(false, Ordering::Relaxed);
+    }
+    let parsed: Option<ModbusSettings> =
+        match raw.as_ref().map(|v| serde_json::from_value(v.clone())) {
+            Some(Ok(ms)) => Some(ms),
+            Some(Err(e)) => {
+                if !SETTINGS_WARNED.swap(true, Ordering::Relaxed) {
+                    tracing::warn!("invalid modbus settings ({e}); keeping previous");
+                }
+                if let Some(p) = prev {
+                    return p.clone();
+                }
+                None
+            }
+            None => None,
+        };
+    let ms = parsed.unwrap_or_else(|| ModbusSettings {
+        host: cfg.modbus_host.clone(),
+        port: cfg.modbus_port,
+        unit_id: cfg.modbus_unit_id,
+        poll_interval_s: cfg.poll_interval_s,
+        simulator: true,
+    });
     let extra = |k: &str, env: &str, default: u64| {
         raw.as_ref()
             .and_then(|v| v.get(k))
@@ -87,6 +107,16 @@ async fn main() -> anyhow::Result<()> {
     common::db::wait_for_schema(&pool).await?;
 
     let mut poller = Poller::new(cfg.timezone);
+    // Continue counters from what is stored so lifetime totals stay monotonic across restarts.
+    match sqlx::query_as::<_, (i32, String, String, chrono::DateTime<Utc>, f64)>(
+        "SELECT t.id, t.key, t.kind, l.ts, l.value FROM tag_latest l JOIN tags t ON t.id = l.tag_id",
+    )
+    .fetch_all(&pool)
+    .await
+    {
+        Ok(rows) => poller.restore(&rows),
+        Err(e) => tracing::warn!("loading latest values failed: {e:#}"),
+    }
     let mut live = load_live(&pool, &cfg, None).await;
     tracing::info!(?live, "collector started");
 
@@ -108,7 +138,7 @@ async fn main() -> anyhow::Result<()> {
             }
             let fresh = load_live(&pool, &cfg, Some(&live)).await;
             if fresh.target != live.target {
-                // New connection settings: apply immediately.
+                // New connection settings: apply immediately (this one sample is off-grid).
                 live = fresh;
                 ts = Utc::now();
                 break;
@@ -129,6 +159,19 @@ async fn main() -> anyhow::Result<()> {
             Ok(t) => t,
             Err(e) => {
                 tracing::error!("loading tags failed: {e:#}");
+                let status = serde_json::json!({
+                    "connected": poller.connected(),
+                    "simulator": live.target.simulator,
+                    "last_poll": ts,
+                    "last_error": format!("loading tags failed: {e}"),
+                    "poll_ms": started.elapsed().as_millis() as u64,
+                    "values": 0,
+                    "errors": [],
+                    "discarded": 0,
+                    "reconnects": poller.reconnects,
+                    "consecutive_failures": poller.consecutive_failures,
+                });
+                let _ = settings::set(&pool, settings::COLLECTOR_STATUS, &status).await;
                 continue;
             }
         };
@@ -144,6 +187,8 @@ async fn main() -> anyhow::Result<()> {
             poll.values.extend(derived);
             if let Err(e) = writer::write(&pool, ts, &poll.values).await {
                 tracing::error!("db write failed: {e:#}");
+                poll.error = Some(format!("db write failed: {e}"));
+                poll.values.clear();
             }
         }
         let poll_ms = started.elapsed().as_millis() as u64;

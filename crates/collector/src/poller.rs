@@ -42,6 +42,8 @@ pub struct Poller {
     retry_at: Option<Instant>,
     filter: sanity::Filter,
     ever_connected: bool,
+    /// Counter baselines from [`Poller::restore`], re-applied when the target changes.
+    restored: Vec<(i32, f64)>,
     /// Successful re-connections after the connection was lost.
     pub reconnects: u64,
     /// Polls in a row that produced no data.
@@ -62,9 +64,30 @@ impl Poller {
             retry_at: None,
             filter: sanity::Filter::new(),
             ever_connected: false,
+            restored: Vec::new(),
             reconnects: 0,
             consecutive_failures: 0,
         }
+    }
+
+    /// Restore state from the last stored values `(tag_id, key, kind, ts, value)`: seeds the
+    /// counter filter's baselines and the simulator's energy counters.
+    pub fn restore(&mut self, latest: &[(i32, String, String, DateTime<Utc>, f64)]) {
+        for (id, _, kind, _, v) in latest {
+            if kind == "counter" {
+                self.filter.seed(*id, *v);
+            }
+        }
+        let rows: Vec<(&str, DateTime<Utc>, f64)> = latest
+            .iter()
+            .map(|(_, k, _, ts, v)| (k.as_str(), *ts, *v))
+            .collect();
+        self.sim.restore(&rows);
+        self.restored = latest
+            .iter()
+            .filter(|r| r.2 == "counter")
+            .map(|r| (r.0, r.4))
+            .collect();
     }
 
     /// True while a Modbus connection is open (or the simulator is in use).
@@ -98,6 +121,9 @@ impl Poller {
             self.backoff.reset();
             self.retry_at = None;
             self.filter.reset();
+            for &(id, v) in &self.restored {
+                self.filter.seed(id, v);
+            }
             self.ever_connected = false;
             self.target = Some(target.clone());
         }
@@ -110,7 +136,7 @@ impl Poller {
                 "no valid values".to_string()
             } else {
                 format!(
-                    "all {} blocks failed: {}",
+                    "no data: {} reads failed: {}",
                     poll.errors.len(),
                     poll.errors[0].error
                 )

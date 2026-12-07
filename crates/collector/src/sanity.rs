@@ -47,6 +47,15 @@ impl Filter {
         self.pending.clear();
     }
 
+    /// Use `value` as the last accepted reading of counter `id` if none is known yet (e.g. the
+    /// last stored value after a restart), so a glitched first reading cannot become the
+    /// baseline.
+    pub fn seed(&mut self, id: i32, value: f64) {
+        if value.is_finite() {
+            self.last.entry(id).or_insert(value);
+        }
+    }
+
     /// Drop invalid samples from `values` (tag_id, value) in place.
     pub fn apply(&mut self, tags: &[Tag], values: &mut Vec<(i32, f64)>) {
         let kinds: HashMap<i32, &str> = tags.iter().map(|t| (t.id, t.kind.as_str())).collect();
@@ -158,6 +167,18 @@ mod tests {
         // Continues monotonically from the new baseline.
         assert_eq!(run(&mut f, &tags, vec![(1, 0.3)]), vec![(1, 0.3)]);
         assert!(run(&mut f, &tags, vec![(1, 0.0)]).is_empty());
+    }
+
+    #[test]
+    fn seeded_baseline_rejects_glitched_first_reading() {
+        let tags = counters();
+        let mut f = Filter::new();
+        f.seed(1, 1000.0);
+        assert!(run(&mut f, &tags, vec![(1, 3.0)]).is_empty());
+        assert_eq!(run(&mut f, &tags, vec![(1, 1000.1)]), vec![(1, 1000.1)]);
+        // Seeding never overrides a known value.
+        f.seed(1, 5.0);
+        assert!(run(&mut f, &tags, vec![(1, 999.0)]).is_empty());
     }
 
     #[test]

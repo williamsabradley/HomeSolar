@@ -22,10 +22,11 @@ Tags can be given by id or by key.
 ## Unit contracts (to implement)
 **Unit 1: Modbus collector** (`crates/collector`, no HTTP routes of its own)
 - It writes settings key `collector_status` after every poll. `/collector/status` returns `{connected, simulator, last_poll, last_error, poll_ms, values, errors:[{block,error}], discarded, reconnects, consecutive_failures}`.
-  - `last_poll` is the sample timestamp, aligned to a wall-clock multiple of `poll_interval_s` (for example :00, :05 and so on). `values` is the number of samples written.
-  - `errors` lists the blocks skipped in this poll because of Modbus exceptions, such as `{"block":"fc4 500+3","error":"modbus exception: Illegal data address"}`.
+  - `last_poll` is the sample timestamp, aligned to a wall-clock multiple of `poll_interval_s` (for example :00, :05 and so on). There is one exception: when the connection settings change, a poll runs at once and its timestamp is off the grid. `values` is the number of samples written.
+  - `errors` lists the reads that failed with a Modbus exception, such as `{"block":"fc4 500+1 (some_key)","error":"modbus exception: Illegal data address"}`. When a merged block fails, its tags are re-read one at a time. A tag the device rejects is remembered and skipped, and it is still listed here. Rejected tags are retried every 60 polls.
   - `last_error` is set only when the poll produced no data at all. Nothing is written for such a poll.
   - `discarded` counts samples dropped by the sanity filter: sentinels 0xFFFF/0xFFFFFFFF (0x8000/0x80000000 for signed types), and `counter` tags that go backwards. A genuine counter reset is accepted after 3 consecutive lower readings.
+  - Counter baselines and the simulator's energy counters are restored from `tag_latest` at startup, so lifetime totals stay monotonic across restarts.
   - `reconnects` counts re-connections after a lost connection. `consecutive_failures` counts polls in a row that produced no data.
 - Connection: there is one TCP connection with a per-request timeout and a delay between requests. Exceptions skip only that block. IO errors and timeouts drop the connection, and reconnects back off exponentially from 1 s up to a 60 s cap.
 - Optional `modbus` settings keys: `request_delay_ms` (default env `MODBUS_REQUEST_DELAY_MS` or 50) and `timeout_ms` (default env `MODBUS_TIMEOUT_MS` or 3000). Settings are re-read every second, and a changed host, port, unit or simulator setting takes effect immediately.

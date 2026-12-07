@@ -4,6 +4,7 @@
 //! code per block, small gaps merged) and decoded. A block that fails with a Modbus exception
 //! (e.g. illegal data address) is skipped for this poll and reported, without dropping the
 //! connection. Transport/protocol errors and timeouts abort the poll so the caller reconnects.
+use std::collections::{HashMap, HashSet};
 use std::fmt;
 use std::time::Duration;
 
@@ -74,8 +75,22 @@ pub struct ReadOutcome {
 /// than 3 (holding) are read as input registers (fc 4). Tags whose address does not fit in the
 /// 16-bit register space are ignored.
 pub fn plan_blocks(tags: &[Tag]) -> Vec<Block> {
-    let fc_of = |t: &Tag| if t.fc == 3 { 3u8 } else { 4u8 };
-    let mut idx: Vec<usize> = (0..tags.len())
+    plan_blocks_for(tags, 0..tags.len())
+}
+
+/// Function code a tag is read with: 3 (holding) or 4 (input, the default).
+pub fn fc_of(t: &Tag) -> u8 {
+    if t.fc == 3 {
+        3
+    } else {
+        4
+    }
+}
+
+/// Like [`plan_blocks`] but only for the tags at the given indexes.
+pub fn plan_blocks_for(tags: &[Tag], subset: impl IntoIterator<Item = usize>) -> Vec<Block> {
+    let mut idx: Vec<usize> = subset
+        .into_iter()
         .filter(|&i| {
             let t = &tags[i];
             t.address >= 0 && t.address as u32 + t.dtype().words() as u32 <= u16::MAX as u32 + 1
@@ -130,10 +145,26 @@ pub fn decode_block(b: &Block, words: &[u16], tags: &[Tag], out: &mut Vec<(i32, 
     invalid
 }
 
+/// After this many polls, tags that previously failed with an exception are tried again.
+pub const RETRY_BAD_EVERY: u64 = 60;
+
+/// (fc, address, words) of a single tag read.
+type TagAddr = (u8, u16, u16);
+
+fn tag_addr(t: &Tag) -> TagAddr {
+    (fc_of(t), t.address as u16, t.dtype().words())
+}
+
 pub struct Client {
     ctx: MbContext,
     opts: Options,
     requests: u64,
+    polls: u64,
+    /// Tag addresses the device rejected with an exception, and the error. They are left out
+    /// of block plans so one unsupported register does not take down its neighbours.
+    bad: HashMap<TagAddr, String>,
+    /// Tags whose merged block failed but which read fine alone: read singly from now on.
+    solo: HashSet<TagAddr>,
 }
 
 impl Client {
@@ -157,6 +188,9 @@ impl Client {
             ctx,
             opts,
             requests: 0,
+            polls: 0,
+            bad: HashMap::new(),
+            solo: HashSet::new(),
         })
     }
 
@@ -179,22 +213,68 @@ impl Client {
     }
 
     /// Read all `tags`. `Err` means the connection is unusable (IO, protocol error or timeout)
-    /// and should be dropped; Modbus exceptions are reported per block in the outcome.
+    /// and should be dropped. Modbus exceptions are reported in the outcome: a multi-tag block
+    /// that fails is re-read tag by tag, and tags that fail on their own are remembered and
+    /// skipped (retried every [`RETRY_BAD_EVERY`] polls).
     pub async fn read_tags(&mut self, tags: &[Tag]) -> anyhow::Result<ReadOutcome> {
+        self.polls += 1;
+        if self.polls.is_multiple_of(RETRY_BAD_EVERY) {
+            self.bad.clear();
+            self.solo.clear();
+        }
         let mut out = ReadOutcome::default();
-        for b in plan_blocks(tags) {
+        let (good, bad): (Vec<usize>, Vec<usize>) =
+            (0..tags.len()).partition(|&i| !self.bad.contains_key(&tag_addr(&tags[i])));
+        for i in bad {
+            let t = &tags[i];
+            let b = single(tags, i);
+            out.errors.push(BlockError {
+                block: format!("{b} ({})", t.key),
+                error: self.bad[&tag_addr(t)].clone(),
+            });
+        }
+        let (solo, merge): (Vec<usize>, Vec<usize>) = good
+            .into_iter()
+            .partition(|&i| self.solo.contains(&tag_addr(&tags[i])));
+        let mut plan = plan_blocks_for(tags, merge);
+        plan.extend(solo.into_iter().map(|i| single(tags, i)));
+        for b in plan {
             match self.read_block(&b).await? {
                 Ok(words) => out.invalid += decode_block(&b, &words, tags, &mut out.values),
-                Err(error) => {
-                    tracing::debug!("block {b} skipped: {error}");
-                    out.errors.push(BlockError {
-                        block: b.to_string(),
-                        error,
-                    });
+                Err(error) if b.tags.len() > 1 => {
+                    tracing::debug!("block {b} failed ({error}); reading its tags one by one");
+                    for &i in &b.tags {
+                        let one = single(tags, i);
+                        match self.read_block(&one).await? {
+                            Ok(words) => {
+                                self.solo.insert(tag_addr(&tags[i]));
+                                out.invalid += decode_block(&one, &words, tags, &mut out.values)
+                            }
+                            Err(error) => self.mark_bad(tags, i, &one, error, &mut out),
+                        }
+                    }
                 }
+                Err(error) => self.mark_bad(tags, b.tags[0], &b, error, &mut out),
             }
         }
         Ok(out)
+    }
+
+    fn mark_bad(
+        &mut self,
+        tags: &[Tag],
+        i: usize,
+        b: &Block,
+        error: String,
+        out: &mut ReadOutcome,
+    ) {
+        let t = &tags[i];
+        tracing::warn!("tag {} at {b} rejected by device: {error}", t.key);
+        self.bad.insert(tag_addr(t), error.clone());
+        out.errors.push(BlockError {
+            block: format!("{b} ({})", t.key),
+            error,
+        });
     }
 
     /// Read raw registers (used by tests and diagnostics).
@@ -211,6 +291,16 @@ impl Client {
             tags: Vec::new(),
         };
         self.read_block(&b).await
+    }
+}
+
+fn single(tags: &[Tag], i: usize) -> Block {
+    let t = &tags[i];
+    Block {
+        fc: fc_of(t),
+        start: t.address as u16,
+        count: t.dtype().words(),
+        tags: vec![i],
     }
 }
 

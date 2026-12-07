@@ -61,6 +61,43 @@ impl Simulator {
         }
     }
 
+    /// Continue from previously stored values `(key, ts, value)` so lifetime counters never go
+    /// backwards across restarts and today's counters carry on within the same local day.
+    pub fn restore(&mut self, rows: &[(&str, DateTime<Utc>, f64)]) {
+        const MAP: [(&str, &str, &str); 8] = [
+            ("gen", "gen_today", "gen_total"),
+            ("import", "import_today", "import_total"),
+            ("export", "export_today", "export_total"),
+            ("charge", "charge_today", "charge_total"),
+            ("discharge", "discharge_today", "discharge_total"),
+            ("load", "load_today", "load_total"),
+            ("pv1", "pv1_energy_today", "pv1_energy_total"),
+            ("pv2", "pv2_energy_today", "pv2_energy_total"),
+        ];
+        let get = |key: &str| {
+            rows.iter()
+                .find(|r| r.0 == key && r.2.is_finite() && r.2 >= 0.0)
+        };
+        let mut day: Option<chrono::NaiveDate> = None;
+        for (acc, today, total) in MAP {
+            let e = self.e.get_mut(acc).expect("known key");
+            if let Some(&(_, _, v)) = get(total) {
+                e.1 = e.1.max(v);
+            }
+            if let Some(&(_, ts, v)) = get(today) {
+                e.0 = v;
+                let d = ts.with_timezone(&self.tz).date_naive();
+                day = Some(day.map_or(d, |x| x.max(d)));
+            }
+        }
+        if day.is_some() {
+            self.day = day;
+        }
+        if let Some(&(_, _, soc)) = get("battery_soc") {
+            self.soc = soc.clamp(0.0, 100.0);
+        }
+    }
+
     fn add(&mut self, k: &'static str, kwh: f64) {
         let v = self.e.get_mut(k).expect("known key");
         v.0 += kwh;
@@ -287,6 +324,37 @@ mod tests {
                 )
             })
             .collect()
+    }
+
+    #[test]
+    fn restore_continues_counters() {
+        let tags = catalog();
+        let keys: HashMap<i32, String> = tags.iter().map(|t| (t.id, t.key.clone())).collect();
+        let tz = chrono_tz::Australia::Perth;
+        let stored = Utc.with_ymd_and_hms(2026, 1, 10, 3, 0, 0).unwrap(); // 11:00 local
+        let mut sim = Simulator::with_seed(tz, 5);
+        sim.restore(&[
+            ("gen_total", stored, 99999.5),
+            ("gen_today", stored, 12.5),
+            ("load_total", stored, 10.0), // lower than the default: ignored
+            ("battery_soc", stored, 80.0),
+        ]);
+        let step = |sim: &mut Simulator, now| -> HashMap<String, f64> {
+            sim.step(now, &tags)
+                .into_iter()
+                .map(|(id, v)| (keys[&id].clone(), v))
+                .collect()
+        };
+        // Same local day: today continues.
+        let v = step(&mut sim, stored + chrono::Duration::minutes(5));
+        assert!(v["gen_total"] >= 99999.5, "{}", v["gen_total"]);
+        assert!(v["gen_today"] >= 12.5, "{}", v["gen_today"]);
+        assert!(v["load_total"] >= 7200.0);
+        assert_eq!(v["battery_soc"], 80.0);
+        // Next local day: today resets, total keeps going.
+        let v = step(&mut sim, stored + chrono::Duration::hours(14));
+        assert!(v["gen_today"] < 0.1);
+        assert!(v["gen_total"] >= 99999.5);
     }
 
     #[test]
