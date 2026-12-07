@@ -107,8 +107,12 @@ pub async fn collector_alive(pool: &PgPool) -> AppResult<bool> {
     .await?
     .flatten();
     let window = (interval.unwrap_or(5.0) * 2.0 + 10.0).max(60.0);
+    // A collector busy with a long request (e.g. verify) does not write its status meanwhile,
+    // but a recently started running request proves it is alive.
     let alive: Option<bool> = sqlx::query_scalar(
         "SELECT updated_at > now() - make_interval(secs => $1)
+                OR EXISTS (SELECT 1 FROM device_requests WHERE status = 'running'
+                             AND started_at > now() - interval '10 minutes')
            FROM settings WHERE key = 'collector_status'",
     )
     .bind(window)

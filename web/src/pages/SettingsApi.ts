@@ -50,6 +50,10 @@ export interface TestReadResult {
   raw: number | null;
   value: number | null;
   ms: number;
+  /** Unit 12: 'collector' (read by the running collector) or 'direct' (own connection). */
+  via?: 'collector' | 'direct';
+  /** True when the collector answered from its simulator (not the inverter). */
+  simulated?: boolean;
 }
 
 export type TestReadRequest =

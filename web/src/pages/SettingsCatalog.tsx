@@ -46,6 +46,14 @@ function TestReadView({ st }: { st: ReadState }) {
         </>
       )}{' '}
       <span className="muted">({r.ms} ms)</span>
+      {r.simulated && (
+        <>
+          {' '}
+          <span className="badge test-warn" title="The collector is in simulator mode: this value is made up, not read from the inverter">
+            simulated
+          </span>
+        </>
+      )}
     </span>
   );
 }
@@ -77,10 +85,14 @@ function AddRegisterForm({
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | undefined>();
   const [read, setRead] = useState<ReadState | undefined>();
   const formRef = useRef<HTMLFormElement>(null);
+  const autoKey = useRef('');
   // Unit 12: "Add as register" from the discovery scan pre-fills the address and function.
   useEffect(() => {
     if (!prefill) return;
-    setT((x) => ({ ...x, address: prefill.address, fc: prefill.fc, key: x.key || `reg_${prefill.fc}_${prefill.address}` }));
+    const key = `reg_${prefill.fc}_${prefill.address}`;
+    // Replace the key only if the user has not typed their own.
+    setT((x) => ({ ...x, address: prefill.address, fc: prefill.fc, key: !x.key || x.key === autoKey.current ? key : x.key }));
+    autoKey.current = key;
     setMsg(undefined);
     setRead(undefined);
     formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });

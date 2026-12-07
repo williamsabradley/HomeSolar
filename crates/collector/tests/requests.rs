@@ -272,11 +272,18 @@ async fn hung_device_reports_lost_connection() {
     let lost = out.conn_lost.clone().expect("connection lost");
     assert!(lost.contains("timeout"), "{lost}");
     let err = out.result.unwrap_err();
+    // Each register that does not answer is recorded and the connection re-opened; after
+    // VERIFY_MAX_TIMEOUTS of them the verify gives up.
+    let msg = err["error"].as_str().unwrap();
     assert!(
-        err["error"].as_str().unwrap().contains("after 0 of 7"),
+        msg.contains("giving up") && msg.contains("after 3 of 7"),
         "{err}"
     );
-    assert!(out.tests.is_empty());
+    assert_eq!(out.tests.len(), requests::VERIFY_MAX_TIMEOUTS);
+    assert!(out
+        .tests
+        .iter()
+        .all(|t| !t.ok && t.error.as_deref().unwrap().starts_with("no answer")));
     poller.request_failed(&lost);
     assert!(!poller.connected());
 

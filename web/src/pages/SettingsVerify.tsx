@@ -151,12 +151,13 @@ export default function DeviceVerification({
   const [onlyEnabled, setOnlyEnabled] = useState(false);
   const mounted = useRef(true);
   const resumed = useRef(false);
-  useEffect(
-    () => () => {
+  // Set in the effect body too: StrictMode (dev) unmounts and remounts once.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
   const alive = () => mounted.current;
 
   const follow = async (id: number) => {
@@ -185,21 +186,25 @@ export default function DeviceVerification({
   }, [results.data]);
 
   const start = async () => {
+    if (running) return;
     setVerifyError(undefined);
+    const placeholder = (id: number): DeviceRequest => ({
+      id,
+      kind: 'verify',
+      params: {},
+      status: 'pending',
+      result: null,
+      created_at: new Date().toISOString(),
+      started_at: null,
+      finished_at: null,
+    });
+    setRunning(placeholder(0));
     try {
       const { request_id } = await verifyApi.start();
-      setRunning({
-        id: request_id,
-        kind: 'verify',
-        params: {},
-        status: 'pending',
-        result: null,
-        created_at: new Date().toISOString(),
-        started_at: null,
-        finished_at: null,
-      });
+      setRunning(placeholder(request_id));
       await follow(request_id);
     } catch (err) {
+      setRunning(undefined);
       setVerifyError(errMsg(err));
     }
   };
@@ -311,17 +316,20 @@ function DiscoveryScan({ onAddRegister }: { onAddRegister: (p: Omit<RegisterPref
   const [error, setError] = useState<string | undefined>();
   const [result, setResult] = useState<ScanResult | undefined>();
   const mounted = useRef(true);
-  useEffect(
-    () => () => {
+  // Set in the effect body too: StrictMode (dev) unmounts and remounts once.
+  useEffect(() => {
+    mounted.current = true;
+    return () => {
       mounted.current = false;
-    },
-    [],
-  );
+    };
+  }, []);
 
   const submit = async (e: FormEvent) => {
     e.preventDefault();
     setError(undefined);
     setResult(undefined);
+    if (busy) return;
+    setBusy({ id: 0, kind: 'scan', params: {}, status: 'pending', result: null, created_at: '', started_at: null, finished_at: null });
     try {
       const { request_id } = await verifyApi.scan(fc, start, count);
       const r = await waitFor<ScanResult>(request_id, () => mounted.current, (r) => setBusy(r));

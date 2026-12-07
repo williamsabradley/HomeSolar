@@ -8,6 +8,7 @@ use common::registers::Tag;
 use rand::rngs::StdRng;
 use rand::{Rng, SeedableRng};
 
+#[derive(Clone)]
 pub struct Simulator {
     tz: Tz,
     rng: StdRng,

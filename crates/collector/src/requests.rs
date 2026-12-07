@@ -163,33 +163,54 @@ fn conn_lost(e: &anyhow::Error) -> String {
     format!("connection lost: {e:#}")
 }
 
-async fn verify(dev: &mut Device<'_>, tags: &[Tag]) -> Outcome {
-    let simulated = dev.simulated();
-    let tested_at = Utc::now();
+/// Modbus tags in read order.
+fn verify_order(tags: &[Tag]) -> Vec<&Tag> {
     let mut order: Vec<&Tag> = tags.iter().filter(|t| !t.is_virtual()).collect();
     order.sort_by_key(|t| (fc_of(t), t.address));
-    let mut results = Vec::with_capacity(order.len());
-    let mut tests = Vec::with_capacity(order.len());
-    let mut lost: Option<String> = None;
-    for t in &order {
+    order
+}
+
+fn new_test(t: &Tag) -> TagTest {
+    TagTest {
+        tag_id: t.id,
+        fc: t.fc,
+        address: t.address,
+        dtype: t.dtype.clone(),
+        scale: t.scale,
+        ok: false,
+        raw: Vec::new(),
+        value: None,
+        error: None,
+    }
+}
+
+/// Per-tag result entry of a verify request.
+fn tag_entry(t: &Tag, test: &TagTest) -> Value {
+    let warnings = if test.ok {
+        common::verify::warnings(t, &test.raw, test.value)
+    } else {
+        Vec::new()
+    };
+    json!({
+        "tag_id": t.id, "key": t.key, "name": t.name, "grp": t.grp, "unit": t.unit,
+        "enabled": t.enabled, "fc": fc_of(t), "address": t.address, "dtype": t.dtype,
+        "scale": t.scale, "ok": test.ok, "raw": test.raw, "value": test.value,
+        "error": test.error, "warnings": warnings,
+    })
+}
+
+/// Read `order[results.len()..]` one tag at a time, appending to `results`/`tests`. Returns
+/// the connection error if the device stopped answering (at tag `order[results.len()]`).
+async fn verify_tags(
+    dev: &mut Device<'_>,
+    order: &[&Tag],
+    results: &mut Vec<Value>,
+    tests: &mut Vec<TagTest>,
+) -> Option<String> {
+    for t in &order[results.len()..] {
         let dtype = t.dtype();
         let n = dtype.words();
-        let base = json!({
-            "tag_id": t.id, "key": t.key, "name": t.name, "grp": t.grp, "unit": t.unit,
-            "enabled": t.enabled, "fc": fc_of(t), "address": t.address, "dtype": t.dtype,
-            "scale": t.scale,
-        });
-        let mut test = TagTest {
-            tag_id: t.id,
-            fc: t.fc,
-            address: t.address,
-            dtype: t.dtype.clone(),
-            scale: t.scale,
-            ok: false,
-            raw: Vec::new(),
-            value: None,
-            error: None,
-        };
+        let mut test = new_test(t);
         if t.address < 0 || t.address as u32 + n as u32 > 65536 {
             test.error = Some("address out of range".into());
         } else {
@@ -200,58 +221,125 @@ async fn verify(dev: &mut Device<'_>, tags: &[Tag]) -> Outcome {
                     test.raw = words;
                 }
                 Ok(Err(e)) => test.error = Some(e),
-                Err(e) => {
-                    lost = Some(conn_lost(&e));
-                    break;
-                }
+                Err(e) => return Some(conn_lost(&e)),
             }
         }
-        let warnings = if test.ok {
-            common::verify::warnings(t, &test.raw, test.value)
-        } else {
-            Vec::new()
-        };
-        let mut r = base;
-        let o = r.as_object_mut().expect("object");
-        o.insert("ok".into(), json!(test.ok));
-        o.insert("raw".into(), json!(test.raw));
-        o.insert("value".into(), json!(test.value));
-        o.insert("error".into(), json!(test.error));
-        o.insert("warnings".into(), json!(warnings));
-        results.push(r);
+        results.push(tag_entry(t, &test));
         tests.push(test);
     }
+    None
+}
+
+fn verify_outcome(
+    simulated: bool,
+    tested_at: DateTime<Utc>,
+    total: usize,
+    results: Vec<Value>,
+    tests: Vec<TagTest>,
+    abort: Option<String>,
+    conn_lost: Option<String>,
+) -> Outcome {
     let ok = results.iter().filter(|r| r["ok"] == true).count();
     let warned = results
         .iter()
         .filter(|r| r["warnings"].as_array().is_some_and(|w| !w.is_empty()))
         .count();
+    let tested = results.len();
     let mut body = json!({
         "simulated": simulated,
         "tested_at": tested_at,
-        "total": order.len(),
-        "tested": results.len(),
+        "total": total,
+        "tested": tested,
         "ok": ok,
-        "failed": results.len() - ok,
+        "failed": tested - ok,
         "warnings": warned,
         "results": results,
     });
-    let result = match &lost {
+    let result = match &abort {
         None => Ok(body),
         Some(e) => {
-            body["error"] = json!(format!(
-                "{e} (after {} of {} tags)",
-                tests.len(),
-                order.len()
-            ));
+            body["error"] = json!(format!("{e} (after {tested} of {total} tags)"));
             Err(body)
         }
     };
     Outcome {
         result,
-        conn_lost: lost,
+        conn_lost,
         tests,
     }
+}
+
+/// Verify on a single device handle; a lost connection ends it (see [`run`] for the
+/// reconnecting version used against a real inverter).
+async fn verify(dev: &mut Device<'_>, tags: &[Tag]) -> Outcome {
+    let tested_at = Utc::now();
+    let order = verify_order(tags);
+    let (mut results, mut tests) = (Vec::new(), Vec::new());
+    let lost = verify_tags(dev, &order, &mut results, &mut tests).await;
+    verify_outcome(
+        dev.simulated(),
+        tested_at,
+        order.len(),
+        results,
+        tests,
+        lost.clone(),
+        lost,
+    )
+}
+
+/// A verify against the real inverter gives up after this many registers that did not
+/// answer at all (some dongles time out instead of raising an exception).
+pub const VERIFY_MAX_TIMEOUTS: usize = 3;
+
+/// Verify over the poller's connection. A register that does not answer (timeout) is
+/// recorded as failed and the connection is re-opened at once (no backoff) to continue with
+/// the next one, so one bad register neither ends the verify nor stalls polling.
+async fn verify_real(poller: &mut Poller, target: &Target, tags: &[Tag]) -> Outcome {
+    let tested_at = Utc::now();
+    let order = verify_order(tags);
+    let (mut results, mut tests) = (Vec::new(), Vec::new());
+    let mut timeouts = 0;
+    let (abort, conn_lost) = loop {
+        let client = match poller.request_client(target).await {
+            Ok(c) => c,
+            Err(e) => {
+                break (
+                    Some(format!("collector is not connected to the inverter: {e}")),
+                    None,
+                )
+            }
+        };
+        let Some(e) =
+            verify_tags(&mut Device::Real(client), &order, &mut results, &mut tests).await
+        else {
+            break (None, None);
+        };
+        let t = order[results.len()];
+        let mut test = new_test(t);
+        test.error = Some(format!("no answer: {e}"));
+        results.push(tag_entry(t, &test));
+        tests.push(test);
+        timeouts += 1;
+        if timeouts >= VERIFY_MAX_TIMEOUTS {
+            break (
+                Some(format!(
+                    "{e}; {timeouts} registers did not answer, giving up"
+                )),
+                Some(e),
+            );
+        }
+        tracing::warn!(tag = %t.key, "no answer during verify ({e}); reconnecting");
+        poller.reset_connection();
+    };
+    verify_outcome(
+        false,
+        tested_at,
+        order.len(),
+        results,
+        tests,
+        abort,
+        conn_lost,
+    )
 }
 
 async fn scan(dev: &mut Device<'_>, p: &Value, tags: &[Tag]) -> Outcome {
@@ -475,6 +563,9 @@ pub async fn run(poller: &mut Poller, target: &Target, req: &Request, tags: &[Ta
     if target.simulator {
         let mut dev = Device::Sim(sim_registers(poller, Utc::now(), tags));
         return execute(&mut dev, req, tags).await;
+    }
+    if req.kind == "verify" {
+        return verify_real(poller, target, tags).await;
     }
     match poller.request_client(target).await {
         Ok(client) => execute(&mut Device::Real(client), req, tags).await,

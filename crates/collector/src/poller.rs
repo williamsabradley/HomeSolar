@@ -180,9 +180,16 @@ impl Poller {
         self.down_reason = Some(error.to_string());
     }
 
-    /// Simulated values for `tags` at `now` (simulator mode device requests).
-    pub fn simulate(&mut self, now: DateTime<Utc>, tags: &[Tag]) -> Vec<(i32, f64)> {
-        self.sim.step(now, tags)
+    /// Drop the connection without backing off, so the next request reconnects at once (a
+    /// device request saw one register time out; the link itself may be fine).
+    pub fn reset_connection(&mut self) {
+        self.drop_client();
+    }
+
+    /// Simulated values for `tags` at `now` (simulator mode device requests). Steps a copy,
+    /// so requests do not disturb the simulation the polls see.
+    pub fn simulate(&self, now: DateTime<Utc>, tags: &[Tag]) -> Vec<(i32, f64)> {
+        self.sim.clone().step(now, tags)
     }
 
     fn schedule_retry(&mut self) -> Duration {

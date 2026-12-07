@@ -88,7 +88,7 @@ jq -r '
       (if .enabled then "y" else "n" end),
       "fc\(if .fc == 3 then 3 else 4 end):\(.address)",
       .dtype,
-      (if .last_test_raw then (.last_test_raw | hex) else "-" end),
+      (if (.last_test_raw // []) | length > 0 then (.last_test_raw | hex) else "-" end),
       (if .last_test_ok then "\(.last_test_value | fmt) \(.unit)" else "-" end),
       (if .last_test_ok == null then "UNTESTED"
        elif .last_test_ok | not then "FAIL: \(.last_test_error)"

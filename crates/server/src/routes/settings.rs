@@ -143,8 +143,15 @@ async fn plan(st: &AppState, r: TestRead) -> AppResult<Plan> {
             return Err(bad("virtual tags have no register to read"));
         }
         let dtype = tag.dtype();
+        if tag.address < 0 || tag.address as i64 + dtype.words() as i64 > 65536 {
+            return Err(bad(format!(
+                "tag {} has an out-of-range address {}",
+                tag.key, tag.address
+            )));
+        }
         return Ok(Plan {
-            fc: tag.fc as u8,
+            // Same rule as the collector: anything but 3 (holding) is read as input.
+            fc: if tag.fc == 3 { 3 } else { 4 },
             address: tag.address as u16,
             count: dtype.words(),
             dtype: Some(dtype),
