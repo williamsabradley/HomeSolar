@@ -102,6 +102,8 @@ export default function TrendsPage() {
 
   // Only tags that exist are fetched (a shared link may name a deleted tag).
   const keys = useMemo(() => tags.map((t) => t.key).filter((k) => !meta || meta.has(k)), [tags, meta]);
+  // Saved configs and dashboard widgets only get the existing tags (the API rejects unknown keys).
+  const liveTags = useMemo(() => tags.filter((t) => keys.includes(t.key)), [tags, keys]);
   const colors = useMemo(() => {
     const over: Record<string, string> = {};
     for (const t of tags) if (t.color) over[t.key] = t.color;
@@ -113,6 +115,9 @@ export default function TrendsPage() {
 
   const [boxRef, width] = useElementWidth<HTMLDivElement>();
   const points = clampPoints(width ?? 1000);
+  // Phones: tighter axes, bigger slider handle.
+  const compact = width !== undefined && width < 600;
+  const [pickerOpen, setPickerOpen] = useState(false);
   const following = isFollowing(range);
   const approxSpan = useMemo(() => {
     const r = rangeMs(range, Date.now(), oldest);
@@ -204,9 +209,10 @@ export default function TrendsPage() {
       zoom: zoomRef.current ?? zoom,
       bucketS: shown?.bucket_s ?? 0,
       legendSelected: legendSel.current,
+      compact,
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [series, cmpSeries, tags, colors, extent?.from, extent?.to, zoom, shown?.bucket_s, compare]);
+  }, [series, cmpSeries, tags, colors, extent?.from, extent?.to, zoom, shown?.bucket_s, compare, compact]);
 
   // ---- actions ----
   const preset = rangePreset(range);
@@ -249,7 +255,7 @@ export default function TrendsPage() {
   const saveCurrent = async () => {
     if (!current) return setDialog('save-as');
     try {
-      await trendsApi.update(current.id, { config: buildConfig(tags, range, compare) });
+      await trendsApi.update(current.id, { config: buildConfig(liveTags, range, compare) });
       await saved.reload();
       setMsg({ text: `Saved "${current.name}".` });
     } catch (e) {
@@ -296,10 +302,10 @@ export default function TrendsPage() {
               </option>
             ))}
           </select>
-          <button onClick={saveCurrent} disabled={tags.length === 0} title={current ? `Overwrite "${current.name}"` : 'Save as a new trend'}>
+          <button onClick={saveCurrent} disabled={liveTags.length === 0} title={current ? `Overwrite "${current.name}"` : 'Save as a new trend'}>
             Save
           </button>
-          <button onClick={() => setDialog('save-as')} disabled={tags.length === 0}>
+          <button onClick={() => setDialog('save-as')} disabled={liveTags.length === 0}>
             Save as…
           </button>
           <button onClick={() => setDialog('rename')} disabled={!current}>
@@ -327,10 +333,20 @@ export default function TrendsPage() {
       )}
 
       <div className="tr-layout">
-        <aside className="card tr-side">
+        {/* On phones the picker is a full-screen sheet opened by the "Tags" button. */}
+        <aside className={`card tr-side${pickerOpen ? ' open' : ''}`} aria-label="Tag picker">
+          <div className="tr-sheet-head">
+            <h2>Tags</h2>
+            <button className="primary" onClick={() => setPickerOpen(false)}>
+              Done
+            </button>
+          </div>
           <TrendsTagPicker tags={tagList.data} error={tagList.error} selected={tags} colors={colors} onChange={setTags} />
         </aside>
         <div className="tr-main">
+          <button className="tr-tags-btn" onClick={() => setPickerOpen(true)}>
+            Tags ({tags.length}) ▾
+          </button>
           <div className="toolbar tr-range">
             <div className="tr-presets" role="group" aria-label="Time range">
               {PRESETS.map((p) => (
@@ -413,7 +429,7 @@ export default function TrendsPage() {
           submit={dialog === 'rename' ? 'Rename' : 'Save'}
           onClose={() => setDialog(undefined)}
           onSubmit={async (name) => {
-            const t = dialog === 'rename' && current ? await trendsApi.update(current.id, { name }) : await trendsApi.create(name, buildConfig(tags, range, compare));
+            const t = dialog === 'rename' && current ? await trendsApi.update(current.id, { name }) : await trendsApi.create(name, buildConfig(liveTags, range, compare));
             setTrendId(t.id);
             await saved.reload();
             setMsg({ text: `Saved "${t.name}".` });
@@ -435,7 +451,7 @@ export default function TrendsPage() {
       {dialog === 'dashboard' && (
         <AddToDashboardDialog
           title={current?.name ?? defaultName(tags, meta)}
-          widget={() => lineWidget(tags.filter((t) => keys.includes(t.key)), range, oldest)}
+          widget={() => lineWidget(liveTags, range, oldest)}
           onClose={() => setDialog(undefined)}
           onDone={(d) => {
             setDialog(undefined);

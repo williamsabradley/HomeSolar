@@ -163,7 +163,8 @@ export function decodeUrlState(p: URLSearchParams): Partial<UrlState> {
   }
   const from = decodeTime(p.get('from'), true);
   const to = decodeTime(p.get('to'), false) ?? (from !== undefined ? 'now' : undefined);
-  if (from !== undefined && to !== undefined) out.range = { from, to };
+  // 'all' is a preset: it only pairs with 'now'.
+  if (from !== undefined && to !== undefined && (from !== 'all' || to === 'now')) out.range = { from, to };
   const c = p.get('compare');
   if (c && (COMPARE_MODES as string[]).includes(c)) out.compare = c as CompareMode;
   const id = Number(p.get('trend'));
@@ -343,7 +344,13 @@ export function lineWidget(tags: TrendTag[], range: TimeRange, oldest?: number, 
   for (const t of tags) if (t.color) colors[t.key] = t.color;
   const styles = [...new Set(tags.map((t) => t.style))];
   const options: Record<string, unknown> = {
-    range: p && p !== 'all' ? p : isFollowing(range) ? { from: Math.round(r.from), to: 'now' } : { from: Math.round(r.from), to: Math.round(r.to) },
+    // A following range keeps sliding: presets as '7d', other relative starts as 'now-…'.
+    range:
+      p && p !== 'all'
+        ? p
+        : isFollowing(range)
+          ? { from: typeof range.from === 'string' && range.from !== 'all' ? range.from : Math.round(r.from), to: 'now' }
+          : { from: Math.round(r.from), to: Math.round(r.to) },
     band: tags.some((t) => t.show_minmax),
   };
   if (Object.keys(colors).length) options.colors = colors;

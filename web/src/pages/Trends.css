@@ -58,9 +58,47 @@ a.tr-button.disabled { opacity: 0.5; pointer-events: none; }
 .tr-stats td, .tr-stats th { white-space: nowrap; font-variant-numeric: tabular-nums; }
 .tr-dlg-grid { display: grid; gap: 0.75rem; }
 
+/* Tag-picker sheet controls: only shown on narrow screens. */
+.tr-tags-btn, .tr-sheet-head { display: none; }
+
 @media (max-width: 900px) {
-  .tr-layout { grid-template-columns: 1fr; }
-  .tr-side { position: static; max-height: 360px; }
+  .tr-layout { grid-template-columns: minmax(0, 1fr); }
   .tr-chart { height: 360px; }
   .tr-inline { margin-left: 0; }
+  /* Tag picker becomes a full-screen sheet. */
+  .tr-side { display: none; position: fixed; inset: 0; z-index: 900; max-height: none; border-radius: 0; border: none; padding: 0.75rem; padding-top: max(0.75rem, env(safe-area-inset-top)); }
+  .tr-side.open { display: flex; }
+  .tr-sheet-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 0.5rem; }
+  .tr-sheet-head h2 { margin: 0; }
+  .tr-tags-btn { display: block; width: 100%; text-align: left; }
+}
+
+@media (max-width: 600px) {
+  .trends { overflow-x: hidden; }
+  .trends h1 { font-size: 1.2rem; }
+  .trends .tr-head { display: block; }
+  /* Touch targets ≥ 40 px, inputs ≥ 16 px (no iOS zoom on focus). */
+  .trends button, .trends a.tr-button, .trends select, .tr-side button { min-height: 40px; }
+  .trends input, .trends select, .tr-side input, .tr-side select { font-size: 16px; }
+  .trends button.link, .tr-side button.link { min-height: 0; min-width: 40px; padding: 0.4rem; }
+  .tr-saved { gap: 0.4rem; }
+  .tr-saved select { flex: 1 1 100%; max-width: none !important; }
+  .tr-sep { display: none; }
+  .tr-presets { display: grid; grid-template-columns: repeat(5, 1fr); gap: 4px; width: 100%; }
+  .tr-presets button, .tr-presets button:first-child, .tr-presets button:last-child { border-radius: 6px; margin-left: 0; padding: 0.4rem 0.2rem; }
+  .tr-range > button { flex: 1 1 0; min-width: 40px; }
+  .tr-inline { width: 100%; }
+  .tr-inline select { flex: 1; }
+  .tr-chart-card { padding: 0.4rem 0.25rem 0.5rem; }
+  .tr-chart-head { flex-wrap: wrap; padding: 0 0.4rem; }
+  .tr-chart { height: 300px; }
+  .tr-card { padding: 0.6rem 0.6rem; }
+  .tr-series-row { padding: 0.35rem 0; border-bottom: 1px solid var(--border); }
+  .tr-series-name { flex: 1 1 100%; order: -1; }
+  .tr-series-row input[type='color'] { width: 40px; height: 40px; }
+  .tr-series-btns { margin-left: auto; }
+  .tr-tag { min-height: 40px; font-size: 0.95rem; }
+  .tr-tag input { width: 20px; height: 20px; }
+  .tr-stats-head { flex-wrap: wrap; }
+  .tr-stats td, .tr-stats th { padding: 0.4rem 0.45rem; font-size: 0.85rem; }
 }

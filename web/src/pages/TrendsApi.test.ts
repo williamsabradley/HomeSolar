@@ -47,6 +47,7 @@ describe('URL state', () => {
     // `to` defaults to now; invalid times are ignored; ISO dates become epoch ms.
     expect(decodeUrlState(new URLSearchParams('from=now-6h')).range).toEqual({ from: 'now-6h', to: 'now' });
     expect(decodeUrlState(new URLSearchParams('from=all')).range).toEqual({ from: 'all', to: 'now' });
+    expect(decodeUrlState(new URLSearchParams('from=all&to=1700000000000')).range).toBeUndefined();
     expect(decodeUrlState(new URLSearchParams('from=garbage')).range).toBeUndefined();
     expect(decodeUrlState(new URLSearchParams('from=2026-01-01T00:00:00Z&to=now')).range).toEqual({ from: Date.parse('2026-01-01T00:00:00Z'), to: 'now' });
     expect(decodeUrlState(new URLSearchParams('compare=year')).compare).toBeUndefined();
@@ -160,5 +161,8 @@ describe('labels and config', () => {
     expect(abs.options).toEqual({ range: { from: 1000, to: 5000 }, band: true, style: 'line' });
     const all = lineWidget([newTrendTag('x')], { from: 'all', to: 'now' }, 42);
     expect(all.options.range).toEqual({ from: 42, to: 'now' });
+    // A following non-preset range keeps sliding.
+    const rel = lineWidget([newTrendTag('x')], { from: 'now-172800s', to: 'now' });
+    expect(rel.options.range).toEqual({ from: 'now-172800s', to: 'now' });
   });
 });

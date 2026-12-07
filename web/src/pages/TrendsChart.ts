@@ -16,6 +16,8 @@ export interface ChartInput {
   zoom: TimeWindow | null;
   bucketS: number;
   legendSelected: Record<string, boolean>;
+  /** Narrow (phone) layout: tighter axis offsets, larger touch slider. */
+  compact?: boolean;
 }
 
 /** True when a series has a non-degenerate min/max spread somewhere (aggregated buckets). */
@@ -23,9 +25,10 @@ export function hasSpread(s: Series): boolean {
   return s.points.some((p) => p[3] > p[2]);
 }
 
-const AXIS_PX = 56;
 
 export function trendOption(inp: ChartInput) {
+  const AXIS_PX = inp.compact ? 44 : 56;
+  const slider = inp.compact ? 28 : 18;
   const cfg = new Map(inp.tags.map((t) => [t.key, t]));
   const { axes, index } = assignAxes(
     inp.series.map((s) => ({ key: s.key, unit: s.unit, axis: cfg.get(s.key)?.axis ?? 'auto' })),
@@ -110,7 +113,7 @@ export function trendOption(inp: ChartInput) {
     ...ax,
     splitLine: { ...ax.splitLine, show: i === 0 },
     axisLine: { ...ax.axisLine, show: true },
-    axisLabel: { ...ax.axisLabel, formatter: (v: number) => formatValue(v, a.unit) },
+    axisLabel: { ...ax.axisLabel, fontSize: inp.compact ? 10 : 12, formatter: (v: number) => formatValue(v, a.unit) },
   }));
   const left = axes.filter((a) => a.side === 'left').length;
   const right = axes.filter((a) => a.side === 'right').length;
@@ -124,7 +127,7 @@ export function trendOption(inp: ChartInput) {
 
   return {
     animation: false,
-    grid: { left: 8 + Math.max(0, left - 1) * AXIS_PX, right: 12 + Math.max(0, right - 1) * AXIS_PX, top: 44, bottom: 56, containLabel: true },
+    grid: { left: 8 + Math.max(0, left - 1) * AXIS_PX, right: 12 + Math.max(0, right - 1) * AXIS_PX, top: 44, bottom: slider + 38, containLabel: true },
     legend: { ...legendBase(), right: 0, data: names, selected: inp.legendSelected },
     tooltip: {
       ...tooltipBase(),
@@ -135,8 +138,8 @@ export function trendOption(inp: ChartInput) {
     xAxis: { type: 'time', min: extent.from, max: extent.to, ...ax, splitLine: { show: false } },
     yAxis,
     dataZoom: [
-      { type: 'inside', xAxisIndex: 0, start, end, filterMode: 'none', minValueSpan: 60_000 },
-      { type: 'slider', xAxisIndex: 0, start, end, height: 18, bottom: 8, filterMode: 'none', showDetail: false, borderColor: 'transparent', minValueSpan: 60_000 },
+      { type: 'inside', xAxisIndex: 0, start, end, filterMode: 'none', minValueSpan: 60_000, zoomOnMouseWheel: true, moveOnMouseMove: true, preventDefaultMouseMove: true },
+      { type: 'slider', xAxisIndex: 0, start, end, height: slider, bottom: 6, handleSize: inp.compact ? '120%' : '100%', filterMode: 'none', showDetail: false, borderColor: 'transparent', minValueSpan: 60_000 },
     ],
     series: out,
   };
