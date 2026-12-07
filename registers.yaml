@@ -30,9 +30,9 @@ registers:
   - { key: pv1_energy_today,  name: PV1 Daily Energy,       grp: pv, address: 59, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: true }
   - { key: pv2_energy_today,  name: PV2 Daily Energy,       grp: pv, address: 63, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: true }
   # extras
-  - { key: pv1_energy_total,  name: PV1 Lifetime Energy,    grp: pv, address: 61, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
-  - { key: pv2_energy_total,  name: PV2 Lifetime Energy,    grp: pv, address: 65, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
-  - { key: pv_energy_total,   name: PV Lifetime Energy,     grp: pv, address: 91, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+  - { key: pv1_energy_total,  name: PV1 Lifetime Energy,    grp: pv, address: 61, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
+  - { key: pv2_energy_total,  name: PV2 Lifetime Energy,    grp: pv, address: 65, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
+  - { key: pv_energy_total,   name: PV Lifetime Energy,     grp: pv, address: 91, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
 
   # --- 3. Grid / AC output (verified) ---
   - { key: grid_frequency,    name: Grid Frequency,         grp: grid, address: 37, dtype: u16, scale: 0.01, unit: Hz, kind: gauge, verified: true }
@@ -43,40 +43,43 @@ registers:
   - { key: l3_voltage,        name: L3 Voltage,             grp: grid, address: 46, dtype: u16, scale: 0.1,  unit: V,  kind: gauge, verified: true }
   - { key: l3_current,        name: L3 Current,             grp: grid, address: 47, dtype: u16, scale: 0.1,  unit: A,  kind: gauge, verified: true }
   # extras
-  - { key: l1_power,          name: L1 Output Power,        grp: grid, address: 40, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: false }
-  - { key: l2_power,          name: L2 Output Power,        grp: grid, address: 44, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: false }
-  - { key: l3_power,          name: L3 Output Power,        grp: grid, address: 48, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: false }
+  - { key: l1_power,          name: L1 Output Power,        grp: grid, address: 40, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: true }
+  - { key: l2_power,          name: L2 Output Power,        grp: grid, address: 44, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: true }
+  - { key: l3_power,          name: L3 Output Power,        grp: grid, address: 48, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: true }
 
-  # --- 4. System extras (unverified) ---
-  - { key: work_time_total,   name: Total Work Time,        grp: system, address: 57, dtype: u32, scale: 0.000138889, unit: h, kind: counter, verified: false, description: "raw unit 0.5 s" }
-  - { key: ipm_temp,          name: IPM Temperature,        grp: system, address: 94, dtype: u16, scale: 0.1, unit: "°C", kind: gauge, verified: false }
-  - { key: bus_voltage_p,     name: P-Bus Voltage,          grp: system, address: 98, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: false }
-  - { key: bus_voltage_n,     name: N-Bus Voltage,          grp: system, address: 99, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: false }
-  - { key: boost_temp,        name: Boost Temperature,      grp: system, address: 95, dtype: u16, scale: 0.1, unit: "°C", kind: gauge, verified: false, description: "Temperature 3 (boost). From Growatt protocol, verify on device." }
+  # --- 4. System extras (verified on 10.1.1.7) ---
+  - { key: work_time_total,   name: Total Work Time,        grp: system, address: 57, dtype: u32, scale: 0.000138889, unit: h, kind: counter, verified: true, description: "raw unit 0.5 s" }
+  - { key: ipm_temp,          name: IPM Temperature,        grp: system, address: 94, dtype: u16, scale: 0.1, unit: "°C", kind: gauge, verified: true }
+  - { key: bus_voltage_p,     name: P-Bus Voltage,          grp: system, address: 98, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: true }
+  - { key: bus_voltage_n,     name: N-Bus Voltage,          grp: system, address: 99, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: true }
+  - { key: boost_temp,        name: Boost Temperature,      grp: system, address: 95, dtype: u16, scale: 0.1, unit: "°C", kind: gauge, verified: true, description: "Temperature 3 (boost)." }
 
-  # --- 5. SPH storage / battery / house (input registers 1000+, unverified) ---
-  - { key: storage_status,    name: Storage Work Mode,      grp: battery, address: 1000, dtype: u16, scale: 1,    unit: "",   kind: state, verified: false, description: "System work mode: 0 waiting, 1 self-test, 3 fault, 4 flash, 5-8 normal (PV/battery online). From Growatt protocol, verify on device." }
-  - { key: battery_discharge_power, name: Battery Discharge Power, grp: battery, address: 1009, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false }
-  - { key: battery_charge_power,    name: Battery Charge Power,    grp: battery, address: 1011, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false }
-  - { key: battery_voltage,   name: Battery Voltage,        grp: battery, address: 1013, dtype: u16, scale: 0.1,  unit: V,    kind: gauge, verified: false, description: "Vbat, 0.1 V per protocol. From Growatt protocol, verify on device." }
-  - { key: battery_soc,       name: Battery SOC,            grp: battery, address: 1014, dtype: u16, scale: 1,    unit: "%",  kind: gauge, verified: false }
-  - { key: battery_temp,      name: Battery Temperature,    grp: battery, address: 1040, dtype: u16, scale: 0.1,  unit: "°C", kind: gauge, verified: false }
-  - { key: grid_import_power, name: Grid Import Power,      grp: grid,    address: 1021, dtype: u32, scale: 0.1,  unit: W,    kind: gauge, verified: false }
-  - { key: grid_export_power, name: Grid Export Power,      grp: grid,    address: 1029, dtype: u32, scale: 0.1,  unit: W,    kind: gauge, verified: false }
-  - { key: load_power,        name: House Load Power,       grp: essential, address: 1037, dtype: u32, scale: 0.1, unit: W,   kind: gauge, verified: false }
+  # --- 5. Grid meter / house load (MOD TL3-XH input registers 3000+, verified on 10.1.1.7) ---
+  # Cross-check 2026-12-07 12:30 local: AC 4963 W = load 4415 W + export 930 W (±losses); 3001/3023/3049/3051 match registers 1/35/53/55.
+  - { key: grid_import_power, name: Grid Import Power,      grp: grid,      address: 3041, dtype: u32, scale: 0.1, unit: W,   kind: gauge,   verified: true, description: "Ptouser total: power imported from the grid." }
+  - { key: grid_export_power, name: Grid Export Power,      grp: grid,      address: 3043, dtype: u32, scale: 0.1, unit: W,   kind: gauge,   verified: true, description: "Ptogrid total: power exported to the grid." }
+  - { key: load_power,        name: House Load Power,       grp: essential, address: 3045, dtype: u32, scale: 0.1, unit: W,   kind: gauge,   verified: true, description: "Ptoload total: local (house) consumption." }
+  - { key: reactive_power,    name: Reactive Power,         grp: grid,      address: 3021, dtype: i32, scale: 0.1, unit: var, kind: gauge,   verified: true }
+  - { key: l12_voltage,       name: Line Voltage L1-L2,     grp: grid,      address: 3038, dtype: u16, scale: 0.1, unit: V,   kind: gauge,   verified: true }
+  - { key: l23_voltage,       name: Line Voltage L2-L3,     grp: grid,      address: 3039, dtype: u16, scale: 0.1, unit: V,   kind: gauge,   verified: true }
+  - { key: l31_voltage,       name: Line Voltage L3-L1,     grp: grid,      address: 3040, dtype: u16, scale: 0.1, unit: V,   kind: gauge,   verified: true }
 
-  # --- 6. SPH energy counters (unverified) ---
-  - { key: import_today,      name: Grid Import Today,      grp: energy, address: 1044, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
-  - { key: import_total,      name: Grid Import Lifetime,   grp: energy, address: 1046, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
-  - { key: export_today,      name: Grid Export Today,      grp: energy, address: 1048, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
-  - { key: export_total,      name: Grid Export Lifetime,   grp: energy, address: 1050, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
-  - { key: discharge_today,   name: Battery Discharge Today,    grp: energy, address: 1052, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
-  - { key: discharge_total,   name: Battery Discharge Lifetime, grp: energy, address: 1054, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
-  - { key: charge_today,      name: Battery Charge Today,       grp: energy, address: 1056, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
-  - { key: charge_total,      name: Battery Charge Lifetime,    grp: energy, address: 1058, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
-  - { key: load_today,        name: House Consumption Today,    grp: energy, address: 1060, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
-  - { key: load_total,        name: House Consumption Lifetime, grp: energy, address: 1062, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+  # --- 6. Energy counters (MOD TL3-XH, verified on 10.1.1.7) ---
+  # Day balance check: gen 28.7 + import 0.7 ≈ export 12.4 + load 18.9 (kWh).
+  - { key: import_today,      name: Grid Import Today,          grp: energy, address: 3067, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: true }
+  - { key: import_total,      name: Grid Import Lifetime,       grp: energy, address: 3069, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
+  - { key: export_today,      name: Grid Export Today,          grp: energy, address: 3071, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: true }
+  - { key: export_total,      name: Grid Export Lifetime,       grp: energy, address: 3073, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
+  - { key: load_today,        name: House Consumption Today,    grp: energy, address: 3075, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: true }
+  - { key: load_total,        name: House Consumption Lifetime, grp: energy, address: 3077, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
 
-  # --- 7. SPH BMS and control (unverified, disabled by default: separate read blocks) ---
-  - { key: battery_soh,       name: Battery State of Health, grp: battery, address: 1092, dtype: u16, scale: 1, unit: "%", kind: gauge, enabled: false, verified: false, description: "BMS SOH. From Growatt protocol, verify on device (needs a BMS-connected battery)." }
-  - { key: priority_mode,     name: Priority Mode,           grp: system,  address: 1044, fc: 3, dtype: u16, scale: 1, unit: "", kind: state, enabled: false, verified: false, description: "Holding register: 0 load first, 1 battery first, 2 grid first. From Growatt protocol, verify on device." }
+  # --- 7. Battery (MOD TL3-XH BMS block 3125+). No battery detected on 10.1.1.7 (block reads all zero),
+  #        so these are UNVERIFIED and DISABLED. Enable after confirming with Settings -> Test read once a battery is fitted.
+  - { key: discharge_today,   name: Battery Discharge Today,    grp: battery, address: 3125, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   enabled: false, verified: false }
+  - { key: discharge_total,   name: Battery Discharge Lifetime, grp: battery, address: 3127, dtype: u32, scale: 0.1, unit: kWh, kind: counter, enabled: false, verified: false }
+  - { key: charge_today,      name: Battery Charge Today,       grp: battery, address: 3129, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   enabled: false, verified: false }
+  - { key: charge_total,      name: Battery Charge Lifetime,    grp: battery, address: 3131, dtype: u32, scale: 0.1, unit: kWh, kind: counter, enabled: false, verified: false }
+  - { key: battery_voltage,   name: Battery Voltage,            grp: battery, address: 3169, dtype: u16, scale: 0.01, unit: V,  kind: gauge,   enabled: false, verified: false }
+  - { key: battery_soc,       name: Battery SOC,                grp: battery, address: 3171, dtype: u16, scale: 1,    unit: "%", kind: gauge,  enabled: false, verified: false }
+  - { key: battery_discharge_power, name: Battery Discharge Power, grp: battery, address: 3178, dtype: u32, scale: 0.1, unit: W, kind: gauge,  enabled: false, verified: false }
+  - { key: battery_charge_power,    name: Battery Charge Power,    grp: battery, address: 3180, dtype: u32, scale: 0.1, unit: W, kind: gauge,  enabled: false, verified: false }

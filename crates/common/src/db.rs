@@ -78,6 +78,19 @@ pub async fn seed_tags(pool: &PgPool, path: &str) -> anyhow::Result<usize> {
         .execute(&mut *tx)
         .await?;
     }
+    // Registers dropped from the catalog are disabled (not deleted, so their history stays
+    // trendable). User-created/edited and virtual tags are left alone.
+    let keys: Vec<&str> = file.registers.iter().map(|r| r.key.as_str()).collect();
+    let retired = sqlx::query(
+        "UPDATE tags SET enabled = false WHERE source = 'modbus' AND NOT user_modified AND enabled AND key <> ALL($1)",
+    )
+    .bind(&keys)
+    .execute(&mut *tx)
+    .await?
+    .rows_affected();
+    if retired > 0 {
+        tracing::info!("disabled {retired} tags no longer in {path}");
+    }
     tx.commit().await?;
     Ok(file.registers.len())
 }
