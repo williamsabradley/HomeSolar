@@ -131,12 +131,36 @@ Tags can be given by id or by key.
 - The live page reconnects with exponential backoff (1 s … 30 s) and polls `/live/latest` + `/collector/status` every 5 s while the socket is down. Today's energy comes from `/energy/summary` (falling back to the `*_today` tags if it fails).
 - Migration `0108_overview_dashboard.sql` seeds the default dashboard `overview` ("Overview", position 0) unless that slug exists: stat tiles (pv_power, load_power, gen_today, load_today), sankey flow, inverter_temp gauge, 24 h line (pv_power, load_power, grid_export_power), 30 d daily bar (gen/load/import/export_today) and a key-values table.
 
-**Unit 9: trends and export** (`routes/trends.rs`)
-- `GET /trends`
-- `POST /trends` takes `{name,config}`.
-- `PUT /trends/:id`
-- `DELETE /trends/:id`
-- `GET /export.csv?tags&from&to&points` returns wide CSV `ts,<key>...`.
+**Unit 9: trends and export** (`routes/trends.rs`, migration `0109_trends.sql`; UI `pages/TrendsPage.tsx` at `/trends`)
+- `SavedTrend` is `{id, name, config, created_at, updated_at}`. `config` is validated and normalised (400 otherwise); extra fields are kept:
+  `{tags:[{key, color?, axis?='auto', style?='line', show_minmax?=true}], range:{preset} | {from, to?='now'}, compare?='off', follow?=false, refresh_s?=0}`.
+  `tags`: 1-16 existing tag keys (virtual tags included), no repeats; `color` a hex color (`#rgb`, `#rrggbb`, with optional alpha) or absent; `axis` auto|left|right
+  (`auto` = one y axis per unit, see the UI rules below); `style` line|area|step|bar; `show_minmax` a boolean. `range.preset` is one of 1h|6h|24h|7d|30d|90d|1y|all;
+  `from`/`to` are any time format above (string) or epoch ms (number), and `to` must be after `from`. `compare` off|day|week|month; `refresh_s` 0..86400.
+  `name` is a trimmed non-empty string of at most 100 characters, unique case-insensitively (a duplicate gives 400). Malformed JSON gives 400.
+- `GET /trends` lists saved trends by name. `POST /trends` takes `{name, config}` and returns the SavedTrend. `GET /trends/:id`, `PUT /trends/:id` (partial
+  `{name?, config?}`, bumps `updated_at`) and `DELETE /trends/:id` (returns `{ok, id}`) give 404 for an unknown or non-numeric id.
+- `GET /trends/export.csv?tags&from&to&points&tier&minmax&max_rows` streams a wide CSV (`text/csv`, `Content-Disposition: attachment`). `from`/`to` default to `now-24h`/`now`.
+  - Header `timestamp,<key>,...`; with `minmax=1` each key is followed by `<key>_min,<key>_max`. `timestamp` is the row's (bucket start) time in the server's `TZ` as
+    ISO 8601 with offset, e.g. `2026-12-07T08:00:00+08:00`. One line per distinct timestamp, ascending; a tag without a value at that time has empty cells.
+    Values are bucket means (the bucket's last value for `counter`/`daily`/`state` tags, as in `/series`), rounded to 6 decimals.
+  - Rows: with `tier` and no `points`, that tier's native rows: `raw` = every stored sample, `1m`/`15m`/`1h` = one row per aggregate bucket, `1d` = local days
+    (read from `samples_1h` like `/series`). Otherwise (`points`, default 1000) the rows are chosen and re-bucketed exactly like `/series` (automatic tier,
+    or the forced `tier`) to at most `points` rows. An unknown tier gives 400.
+  - Row cap: at most 500 000 rows (`max_rows` lowers it, 1..500000). A longer export ends early, and the response has `X-Truncated: true` and
+    `X-Truncated-At: <local ISO time of the first row left out>`. Every response carries `X-Tier`, `X-Bucket-S` (0 = raw samples) and `X-Row-Cap`.
+- `GET /trends/stats?tags&from&to&points&tier` returns `{from, to, tier, bucket_s, stats:[TagStats]}`. The tier is chosen like `/series` with `points`
+  (default 2000, so 24 h windows read raw samples and 7 d windows 1-minute aggregates), or forced with `tier`; `bucket_s` is its native bucket (0 = raw).
+  `TagStats` is `{tag_id, key, name, unit, kind, count, min, max, avg, first, first_ts, last, last_ts, delta, integral_kwh}`: `count` = raw samples covered,
+  `avg` = the sample mean, `delta` = `last − first`, values null when the window has no data. `first`/`last` (and their epoch-ms times) are exact raw samples
+  while raw data covers that end of the window, otherwise the first bucket's mean / the last bucket's last value. `integral_kwh` is given for `gauge` tags in `W`
+  or `kW` only: trapezoidal over raw samples (gaps over 1 h are not integrated), or Σ bucket mean × the bucket's overlap with the window on aggregate tiers.
+- UI: tag picker (search, group filter, virtual tags, up to 16 with colors), presets, custom absolute range, ◀/▶ period steps, zoom out, "Now" follow mode with
+  auto-refresh (about span/300, 10 s..5 min), compare overlay (the same window a day/week/calendar month earlier, dashed), per-series color/style/axis/min-max band.
+  The chart re-fetches `/series` for the visible window with `points` ≈ chart width on zoom/pan (300 ms debounce); the badge shows the resolution (`raw 5 s`,
+  `1 min avg`, `1 h avg`). Y axes: one per unit; explicit left/right wins, `auto` tags join their unit's axis, else the first unit goes left and the rest right
+  (offset). The stats table and "Export CSV" (native rows of the displayed tier) cover the visible window. URL state: `?tags=key[~style][~l|~r][~nb][~rrggbb],…&from&to&compare&trend=<id>`
+  (`from=all` = all data). "Add to dashboard" appends a full-width `line` widget (unit 7 options `range`, `colors`, `band`, `style`) via `PUT /dashboards/:id`.
 
 **Unit 10: events** (`routes/events.rs`)
 - `GET /events?from&to&severity&limit` returns `Event[] {id,ts,severity,source,code,message,data,cleared_at}`.
