@@ -93,7 +93,11 @@ impl Method {
 /// Candidate history dates (newest first) for forecasting `target` with data known up to (but
 /// excluding) `asof`. Only complete days before `asof` are used.
 pub fn candidate_days(method: Method, target: NaiveDate, asof: NaiveDate) -> Vec<NaiveDate> {
-    let before = |n: i64| (1..=n).map(|i| asof - Duration::days(i)).collect::<Vec<_>>();
+    let before = |n: i64| {
+        (1..=n)
+            .map(|i| asof - Duration::days(i))
+            .collect::<Vec<_>>()
+    };
     match method {
         Method::Yesterday => before(1),
         Method::Week => before(7),
@@ -107,7 +111,8 @@ pub fn candidate_days(method: Method, target: NaiveDate, asof: NaiveDate) -> Vec
 
 /// Whether a profile has enough data to serve as history.
 pub fn usable(p: &Profile) -> bool {
-    !p.is_empty() && p.iter().filter(|v| v.is_some()).count() as f64 >= MIN_COVERAGE * p.len() as f64
+    !p.is_empty()
+        && p.iter().filter(|v| v.is_some()).count() as f64 >= MIN_COVERAGE * p.len() as f64
 }
 
 /// Linear-interpolated percentile (0..100) of sorted values.
@@ -194,10 +199,7 @@ pub fn forecast(
     if method != Method::Blend {
         return simple(method);
     }
-    let parts: Vec<(Forecast, f64)> = BLEND_WEIGHTS
-        .iter()
-        .map(|&(m, w)| (simple(m), w))
-        .collect();
+    let parts: Vec<(Forecast, f64)> = BLEND_WEIGHTS.iter().map(|&(m, w)| (simple(m), w)).collect();
     // The band spans all the days used (the month window covers the others).
     let all = simple(Method::Month);
     let slots = (0..n)
@@ -274,18 +276,22 @@ pub fn day_slots(tz: Tz, date: NaiveDate, bucket_min: u32) -> Vec<(usize, DateTi
 pub type TierRow = (DateTime<Utc>, f64, f64);
 
 /// Re-bucket tier rows of `width_min` minutes into local-day profiles of `bucket_min` buckets
-/// (count-weighted means). A row wider than a bucket is spread over the buckets it covers.
+/// (count-weighted means). A row wider than a bucket (or than 15 min) is spread evenly over the
+/// local buckets it covers.
 pub fn bucket_rows(rows: &[TierRow], width_min: u32, tz: Tz, bucket_min: u32) -> History {
     let n = slots_per_day(bucket_min);
     let mut acc: BTreeMap<NaiveDate, Vec<(f64, f64)>> = BTreeMap::new();
-    let parts = (width_min / bucket_min).max(1);
+    // Split rows into pieces of at most 15 min (and at most a bucket), so hourly rows also
+    // land correctly in zones whose offset is not a whole hour.
+    let piece = bucket_min.min(15).min(width_min).max(1);
+    let parts = (width_min / piece).max(1);
     for &(ts, avg, count) in rows {
         if !avg.is_finite() {
             continue;
         }
         let w = if count > 0.0 { count } else { 1.0 } / parts as f64;
         for k in 0..parts {
-            let local = (ts + Duration::minutes((k * bucket_min) as i64)).with_timezone(&tz);
+            let local = (ts + Duration::minutes((k * piece) as i64)).with_timezone(&tz);
             let day = acc
                 .entry(local.date_naive())
                 .or_insert_with(|| vec![(0.0, 0.0); n]);
@@ -316,7 +322,9 @@ pub fn tiers_for(bucket_min: u32) -> &'static [(&'static str, u32)] {
 }
 
 /// Load profiles of `tag` for local dates `[first, last]`. Each date comes from the finest
-/// tier that covers it well enough (a coarser tier fills days the finer one has rolled out).
+/// tier that covers it well enough; a coarser tier fills only the days before `complete_to`
+/// (exclusive) that the finer one lacks (e.g. rolled out). Days from `complete_to` on (a partial
+/// today) are read from the finest tier only.
 pub async fn load_history(
     pool: &PgPool,
     tag: i32,
@@ -324,18 +332,25 @@ pub async fn load_history(
     bucket_min: u32,
     first: NaiveDate,
     last: NaiveDate,
+    complete_to: NaiveDate,
 ) -> sqlx::Result<History> {
-    let from = crate::energy::local_midnight(tz, first).with_timezone(&Utc);
-    let to = crate::energy::local_midnight(tz, last + Duration::days(1)).with_timezone(&Utc);
     let mut out = History::new();
-    for &(view, width) in tiers_for(bucket_min) {
-        let complete = first
-            .iter_days()
-            .take_while(|d| *d <= last)
-            .all(|d| out.get(&d).is_some_and(usable));
-        if complete {
-            break;
+    let (mut lo, mut hi) = (first, last);
+    for (i, &(view, width)) in tiers_for(bucket_min).iter().enumerate() {
+        if i > 0 {
+            // Only the range of days still missing.
+            let missing: Vec<NaiveDate> = first
+                .iter_days()
+                .take_while(|d| *d <= last && *d < complete_to)
+                .filter(|d| !out.get(d).is_some_and(usable))
+                .collect();
+            let (Some(a), Some(b)) = (missing.first(), missing.last()) else {
+                break;
+            };
+            (lo, hi) = (*a, *b);
         }
+        let from = crate::energy::local_midnight(tz, lo).with_timezone(&Utc);
+        let to = crate::energy::local_midnight(tz, hi + Duration::days(1)).with_timezone(&Utc);
         // `view` is one of a fixed set of names, never user input.
         let rows: Vec<TierRow> = sqlx::query_as(&format!(
             "SELECT bucket, avg, COALESCE(count, 1)::float8 FROM {view}
@@ -348,7 +363,7 @@ pub async fn load_history(
         .fetch_all(pool)
         .await?;
         for (d, p) in bucket_rows(&rows, width, tz, bucket_min) {
-            if d < first || d > last {
+            if d < lo || d > hi {
                 continue;
             }
             // Keep the finer tier's day unless only the coarser one has enough data.
@@ -513,7 +528,10 @@ mod tests {
         // mean of 1,2,4,6,7
         assert_eq!(f.slots[0].predicted, Some(4.0));
         // A missing bucket inside a used day is skipped, not counted as 0.
-        h.insert(t - Duration::days(1), vec![None, Some(1.0), Some(1.0), Some(1.0)]);
+        h.insert(
+            t - Duration::days(1),
+            vec![None, Some(1.0), Some(1.0), Some(1.0)],
+        );
         let f = forecast(Method::Week, t, t, &h, 4);
         assert_eq!(f.slots[0].predicted, Some((2.0 + 4.0 + 6.0 + 7.0) / 4.0));
         // Nothing at all.
@@ -568,7 +586,10 @@ mod tests {
     fn weekday_uses_latest_available() {
         let t = d("2026-12-10");
         let mut h = ramp(t, 28, 1);
-        assert_eq!(forecast(Method::Weekday, t, t, &h, 1).slots[0].predicted, Some(7.0));
+        assert_eq!(
+            forecast(Method::Weekday, t, t, &h, 1).slots[0].predicted,
+            Some(7.0)
+        );
         h.remove(&(t - Duration::days(7)));
         let f = forecast(Method::Weekday, t, t, &h, 1);
         assert_eq!(f.days, vec![t - Duration::days(14)]);
@@ -606,6 +627,28 @@ mod tests {
     }
 
     #[test]
+    fn half_hour_zone_hourly_rows() {
+        // Adelaide (UTC+10:30 in summer): a UTC-hour row covers two local hours by halves.
+        let tz: Tz = "Australia/Adelaide".parse().unwrap();
+        let date = d("2026-12-07");
+        let s = day_slots(tz, date, 60);
+        let row_start = s[10].1 + Duration::minutes(30); // local 10:30
+        let h = bucket_rows(&[(row_start, 100.0, 60.0)], 60, tz, 60);
+        assert_eq!(h[&date][10], Some(100.0));
+        assert_eq!(h[&date][11], Some(100.0));
+        let h = bucket_rows(
+            &[
+                (row_start, 100.0, 60.0),
+                (row_start + Duration::hours(1), 200.0, 60.0),
+            ],
+            60,
+            tz,
+            60,
+        );
+        assert_eq!(h[&date][11], Some(150.0));
+    }
+
+    #[test]
     fn dst_day_slots() {
         // Sydney: clocks go 02:00 -> 03:00 on 2026-10-04 (23 h day).
         let tz: Tz = "Australia/Sydney".parse().unwrap();
@@ -628,7 +671,9 @@ mod tests {
     fn backtest_scores() {
         let t = d("2026-12-20");
         // Constant days: every method is exact.
-        let h: History = (0..40).map(|i| (t - Duration::days(i), flat(100.0, 4))).collect();
+        let h: History = (0..40)
+            .map(|i| (t - Duration::days(i), flat(100.0, 4)))
+            .collect();
         let days: Vec<NaiveDate> = (0..5).map(|i| t - Duration::days(i)).collect();
         let s = backtest(Method::Week, &days, &h, 4, 15, Some(0.001));
         assert_eq!(s.days_evaluated, 5);

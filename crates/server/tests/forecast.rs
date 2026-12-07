@@ -147,7 +147,9 @@ async fn forecast_endpoints() {
     // Other bucket sizes; a non-power tag has no energy figures.
     for (bucket, n) in [(5, 288), (30, 48), (60, 24)] {
         let (s, b) = t
-            .get(&format!("/api/forecast/profile?tag=pv_power&bucket={bucket}"))
+            .get(&format!(
+                "/api/forecast/profile?tag=pv_power&bucket={bucket}"
+            ))
             .await;
         assert_eq!(s, 200, "{b}");
         assert_eq!(b["points"].as_array().unwrap().len(), n);
@@ -159,20 +161,13 @@ async fn forecast_endpoints() {
     assert!(b["predicted_kwh"].is_null());
 
     // Bad input.
-    for q in [
-        "method=nope",
-        "bucket=7",
-        "date=someday",
-        "tag=no_such_tag",
-    ] {
+    for q in ["method=nope", "bucket=7", "date=someday", "tag=no_such_tag"] {
         let (s, _) = t.get(&format!("/api/forecast/profile?{q}")).await;
         assert_eq!(s, 400, "{q}");
     }
 
     // Backtest: PV grows by 2 %/day towards today, so "yesterday" is the most accurate.
-    let (s, b) = t
-        .get("/api/forecast/accuracy?tag=pv_power&days=7")
-        .await;
+    let (s, b) = t.get("/api/forecast/accuracy?tag=pv_power&days=7").await;
     assert_eq!(s, 200, "{b}");
     assert_eq!(b["total_unit"], "kWh");
     let methods = b["methods"].as_array().unwrap();

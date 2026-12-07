@@ -112,22 +112,24 @@ fn round(v: Option<f64>, dp: i32) -> Option<f64> {
     v.map(|x| (x * k).round() / k)
 }
 
-/// Build the response points and energy figures. Pure, so it is unit-tested.
-#[allow(clippy::too_many_arguments)]
+/// Build the response points and energy figures. Pure, so it is unit-tested. Each bucket
+/// lasts until the next one starts (or `day_end`), so DST days integrate over their real length.
 pub fn assemble(
     slots: &[Slot],
     actual: Option<&fc::Profile>,
     day: &[(usize, DateTime<Utc>)],
+    day_end: DateTime<Utc>,
     now: DateTime<Utc>,
-    bucket_min: u32,
     factor: Option<f64>,
 ) -> (Vec<Point>, Option<f64>, Option<f64>, Option<f64>) {
-    let width = Duration::minutes(bucket_min as i64);
     let mut points = Vec::with_capacity(day.len());
+    // Energy sums in unit·hours.
     let (mut pred, mut act, mut rem) = (0.0, 0.0, 0.0);
     let mut any_pred = false;
     let mut started = false;
-    for &(i, t) in day {
+    for (k, &(i, t)) in day.iter().enumerate() {
+        let end = day.get(k + 1).map_or(day_end, |x| x.1);
+        let hours = (end - t).num_milliseconds() as f64 / 3_600_000.0;
         let s = slots.get(i).copied().unwrap_or_default();
         let a = if t <= now {
             actual.and_then(|p| p.get(i).copied().flatten())
@@ -135,16 +137,20 @@ pub fn assemble(
             None
         };
         // Fraction of this bucket already elapsed.
-        let frac = ((now - t).num_milliseconds() as f64 / width.num_milliseconds() as f64)
-            .clamp(0.0, 1.0);
+        let frac = if end > t {
+            ((now - t).num_milliseconds() as f64 / (end - t).num_milliseconds() as f64)
+                .clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
         started |= frac > 0.0;
         if let Some(p) = s.predicted {
             any_pred = true;
-            pred += p;
-            rem += p * (1.0 - frac);
+            pred += p * hours;
+            rem += p * hours * (1.0 - frac);
         }
         if let Some(a) = a {
-            act += a * frac;
+            act += a * hours * frac;
         }
         points.push(Point {
             t: t.timestamp_millis(),
@@ -157,7 +163,7 @@ pub fn assemble(
     let Some(k) = factor else {
         return (points, None, None, None);
     };
-    let kwh = |v: f64| round(Some(fc::integrate([v], bucket_min, k)), 3);
+    let kwh = |v: f64| round(Some(v * k), 3);
     (
         points,
         if any_pred { kwh(pred) } else { None },
@@ -181,14 +187,16 @@ async fn get_profile(
     let target = parse_target(q.date.as_deref(), today)?;
     let asof = target.min(today);
     let first = asof - Duration::days(method.window());
-    let hist = fc::load_history(&st.pool, tag.id, tz, bucket_min, first, asof).await?;
+    // History days before `asof` must be complete; the target day itself may be partial.
+    let hist = fc::load_history(&st.pool, tag.id, tz, bucket_min, first, asof, asof).await?;
     let n = fc::slots_per_day(bucket_min);
     let f = fc::forecast(method, target, asof, &hist, n);
     let day = fc::day_slots(tz, target, bucket_min);
+    let day_end = energy::local_midnight(tz, target + Duration::days(1)).with_timezone(&Utc);
     let actual = (target <= today).then(|| hist.get(&target)).flatten();
     let factor = fc::energy_factor(&tag.unit);
     let (points, predicted_kwh, actual_kwh_so_far, remaining_predicted_kwh) =
-        assemble(&f.slots, actual, &day, now, bucket_min, factor);
+        assemble(&f.slots, actual, &day, day_end, now, factor);
     Ok(Json(ProfileResponse {
         tag: tag.key,
         name: tag.name,
@@ -332,7 +340,7 @@ async fn get_accuracy(
     let window = Method::ALL.iter().map(|m| m.window()).max().unwrap_or(30);
     let first = today - Duration::days(n_days + window);
     let last = today - Duration::days(1);
-    let hist = fc::load_history(&st.pool, tag.id, tz, bucket_min, first, last).await?;
+    let hist = fc::load_history(&st.pool, tag.id, tz, bucket_min, first, last, today).await?;
     let days: Vec<NaiveDate> = (1..=n_days).map(|i| today - Duration::days(i)).collect();
     let n = fc::slots_per_day(bucket_min);
     let factor = fc::energy_factor(&tag.unit);
@@ -413,7 +421,8 @@ mod tests {
         let actual: fc::Profile = (0..24).map(|i| (i <= 10).then_some(2000.0)).collect();
         // Halfway through the 10:00 bucket.
         let now = day[10].1 + Duration::minutes(30);
-        let (pts, pred, act, rem) = assemble(&slots, Some(&actual), &day, now, 60, Some(0.001));
+        let end = day[23].1 + Duration::hours(1);
+        let (pts, pred, act, rem) = assemble(&slots, Some(&actual), &day, end, now, Some(0.001));
         assert_eq!(pts.len(), 24);
         assert_eq!(pred, Some(24.0));
         assert_eq!(act, Some(21.0)); // 10 full hours + half of the 11th at 2 kW
@@ -421,9 +430,28 @@ mod tests {
         assert_eq!(pts[10].actual, Some(2000.0));
         assert_eq!(pts[11].actual, None);
         // Future day: nothing actual yet; non-energy unit: no kWh.
-        let (_, _, act, rem) = assemble(&slots, None, &day, day[0].1 - Duration::days(1), 60, Some(0.001));
+        let before = day[0].1 - Duration::days(1);
+        let (_, _, act, rem) = assemble(&slots, None, &day, end, before, Some(0.001));
         assert_eq!((act, rem), (None, Some(24.0)));
-        let (_, pred, ..) = assemble(&slots, None, &day, now, 60, None);
+        let (_, pred, ..) = assemble(&slots, None, &day, end, now, None);
         assert_eq!(pred, None);
+    }
+
+    #[test]
+    fn assemble_dst_fold_day() {
+        // Sydney 2026-04-05: 03:00 -> 02:00, a 25 h day; 1 kW all day = 25 kWh.
+        let tz: Tz = "Australia/Sydney".parse().unwrap();
+        let date: NaiveDate = "2026-04-05".parse().unwrap();
+        let day = fc::day_slots(tz, date, 60);
+        let end = energy::local_midnight(tz, date + Duration::days(1)).with_timezone(&Utc);
+        let slots = vec![
+            Slot {
+                predicted: Some(1000.0),
+                ..Slot::default()
+            };
+            24
+        ];
+        let (_, pred, ..) = assemble(&slots, None, &day, end, day[0].1, Some(0.001));
+        assert_eq!(pred, Some(25.0));
     }
 }

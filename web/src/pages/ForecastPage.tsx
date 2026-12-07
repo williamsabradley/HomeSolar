@@ -1,12 +1,12 @@
 // Forecasting (unit 13): predicted vs actual profile of a tag, kWh tiles, a 7-day daily energy
 // forecast and a backtest of every method. All predictions come from the site's own history.
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import EChart from '../components/EChart';
 import { api } from '../api/client';
 import { useAsync } from '../api/hooks';
 import { axisStyle, escapeHtml, legendBase, tooltipBase } from '../widgets/lib/chart';
 import { cssVar } from '../widgets/lib/palette';
-import { addDays, fmtKwh, todayLocal } from './ReportsApi';
+import { fmtKwh, todayLocal } from './ReportsApi';
 import {
   type Accuracy,
   BUCKETS,
@@ -28,10 +28,19 @@ const REFRESH_MS = 60_000;
 
 type Target = 'today' | 'tomorrow' | 'date';
 
-function fmtTime(ms: number): string {
-  const d = new Date(ms);
-  const h = d.getHours();
-  const m = d.getMinutes();
+/** Clock time of `ms` in the server's zone `tz` (e.g. "6am", "12:30pm"). */
+function fmtTime(ms: number, tz?: string): string {
+  let h: number;
+  let m: number;
+  try {
+    const parts = new Intl.DateTimeFormat('en-GB', { hour: 'numeric', minute: 'numeric', hourCycle: 'h23', timeZone: tz }).formatToParts(ms);
+    h = Number(parts.find((x) => x.type === 'hour')?.value ?? 0);
+    m = Number(parts.find((x) => x.type === 'minute')?.value ?? 0);
+  } catch {
+    const d = new Date(ms);
+    h = d.getHours();
+    m = d.getMinutes();
+  }
   const h12 = h % 12 === 0 ? 12 : h % 12;
   return m === 0 ? `${h12}${h < 12 ? 'am' : 'pm'}` : `${h12}:${String(m).padStart(2, '0')}${h < 12 ? 'am' : 'pm'}`;
 }
@@ -68,7 +77,7 @@ function profileOption(p: ForecastProfile, labels: { actual: string; predicted: 
         const pt = p.points[items[0].dataIndex];
         if (!pt) return '';
         const d = (v: number | null) => fmtNum(scale(v), unit);
-        let h = `<b>${fmtTime(pt.t)}–${fmtTime(pt.t + step)}</b>`;
+        let h = `<b>${fmtTime(pt.t, p.tz)}–${fmtTime(pt.t + step, p.tz)}</b>`;
         h += `<br/><span style="color:${gold}">●</span> ${escapeHtml(labels.predicted)}: <b>${d(pt.predicted)}</b>`;
         if (pt.low !== null && pt.high !== null) h += `<br/><span style="opacity:.7">range ${d(pt.low)} – ${d(pt.high)}</span>`;
         if (pt.actual !== null) h += `<br/><span style="color:${green}">●</span> ${escapeHtml(labels.actual)}: <b>${d(pt.actual)}</b>`;
@@ -80,7 +89,7 @@ function profileOption(p: ForecastProfile, labels: { actual: string; predicted: 
       min: win ? win[0] : dayStart,
       max: win ? win[1] : dayEnd,
       ...axisStyle(),
-      axisLabel: { ...axisStyle().axisLabel, formatter: (v: number) => fmtTime(v) },
+      axisLabel: { ...axisStyle().axisLabel, formatter: (v: number) => fmtTime(v, p.tz) },
       splitLine: { show: false },
     },
     yAxis: { type: 'value', name: unit, min: p.unit === 'W' || p.unit === 'kW' ? 0 : undefined, ...axisStyle() },
@@ -266,6 +275,29 @@ function AccuracyTable({ acc }: { acc?: Accuracy }) {
 
 // ---- page ----
 
+/**
+ * Like useAsync, but replies of superseded runs are dropped. Data is kept only while the part of
+ * `key` before '#' is unchanged (the part after '#' only forces a reload).
+ */
+function useFresh<T>(loader: () => Promise<T>, key: string): T | undefined {
+  const [state, setState] = useState<{ key: string; data: T }>();
+  const seq = useRef(0);
+  const loaderRef = useRef(loader);
+  loaderRef.current = loader;
+  useEffect(() => {
+    const n = ++seq.current;
+    loaderRef
+      .current()
+      .then((data) => {
+        if (n === seq.current) setState({ key, data });
+      })
+      .catch(() => {
+        if (n === seq.current) setState(undefined);
+      });
+  }, [key]);
+  return state && state.key.split('#')[0] === key.split('#')[0] ? state.data : undefined;
+}
+
 export default function ForecastPage() {
   const [tag, setTag] = useState('pv_power');
   const [method, setMethod] = useState<ForecastMethod>('week');
@@ -274,9 +306,10 @@ export default function ForecastPage() {
   const [bucket, setBucket] = useState(15);
   const [tick, setTick] = useState(0);
 
-  const today = todayLocal();
-  const tomorrow = addDays(today, 1);
-  const date = target === 'today' ? today : target === 'tomorrow' ? tomorrow : customDate;
+  // 'today'/'tomorrow' are resolved by the server in its own time zone.
+  const date = target === 'date' ? customDate : target;
+  // Changes at the browser's midnight (re-rendered every minute), to refresh day-based data.
+  const day = todayLocal();
 
   const { data: tags } = useAsync(() => api.tags(), []);
   const tagRow = tags?.find((t) => t.key === tag);
@@ -288,8 +321,9 @@ export default function ForecastPage() {
     return () => clearInterval(t);
   }, []);
 
-  // Main profile, ignoring stale replies.
-  const [profile, setProfile] = useState<ForecastProfile>();
+  // Main profile: aborted when inputs change; cleared when they change or a request fails.
+  const key = `${tag}|${method}|${date}|${bucket}`;
+  const [stored, setStored] = useState<{ key: string; p: ForecastProfile }>();
   const [error, setError] = useState<string>();
   const [loading, setLoading] = useState(true);
   useEffect(() => {
@@ -298,29 +332,27 @@ export default function ForecastPage() {
     forecastApi
       .profile({ tag, method, date, bucket }, ac.signal)
       .then((p) => {
-        setProfile(p);
+        setStored({ key, p });
         setError(undefined);
       })
       .catch((e: unknown) => {
-        if (!ac.signal.aborted) setError(e instanceof Error ? e.message : String(e));
+        if (ac.signal.aborted) return;
+        setStored(undefined);
+        setError(e instanceof Error ? e.message : String(e));
       })
       .finally(() => {
         if (!ac.signal.aborted) setLoading(false);
       });
     return () => ac.abort();
-  }, [tag, method, date, bucket, tick]);
-  // Requests are aborted when the inputs change, so the stored profile is the latest one.
-  const current = profile;
+  }, [key, tag, method, date, bucket, tick]);
+  const current = stored?.key === key ? stored.p : undefined;
 
   // kWh tiles always describe today and tomorrow.
-  const { data: todayP } = useAsync(
-    () => forecastApi.profile({ tag, method, date: 'today', bucket: 15 }),
-    [tag, method, tick],
-  );
-  const { data: tomorrowP } = useAsync(() => forecastApi.profile({ tag, method, date: 'tomorrow', bucket: 60 }), [tag, method]);
-  const { data: genDaily } = useAsync(() => forecastApi.daily('generation', method, 7), [method]);
-  const { data: consDaily } = useAsync(() => forecastApi.daily('consumption', method, 7), [method]);
-  const { data: acc } = useAsync(() => forecastApi.accuracy(tag, 14, 15), [tag]);
+  const todayP = useFresh(() => forecastApi.profile({ tag, method, date: 'today', bucket: 15 }), `${tag}|${method}#${tick}`);
+  const tomorrowP = useFresh(() => forecastApi.profile({ tag, method, date: 'tomorrow', bucket: 60 }), `${tag}|${method}#${day}`);
+  const genDaily = useFresh(() => forecastApi.daily('generation', method, 7), `${method}#${day}`);
+  const consDaily = useFresh(() => forecastApi.daily('consumption', method, 7), `${method}#${day}`);
+  const acc = useFresh(() => forecastApi.accuracy(tag, 14, 15), `${tag}#${day}`);
 
   const option = useMemo(
     () => (current && hasPrediction(current) ? profileOption(current, labels, Date.now()) : null),
@@ -400,7 +432,7 @@ export default function ForecastPage() {
           <h2 style={{ margin: 0 }}>{labels.title}</h2>
           <span className="muted" style={{ fontSize: '0.85rem' }}>
             {current
-              ? `${date === today ? 'Today' : date === tomorrow ? 'Tomorrow' : date} · ${methodLabel(method)} · ${current.days_used} day${current.days_used === 1 ? '' : 's'} of history${current.predicted_kwh !== null ? ` · ${fmtKwh(current.predicted_kwh)} predicted` : ''}`
+              ? `${target === 'today' ? 'Today' : target === 'tomorrow' ? 'Tomorrow' : current.date} · ${methodLabel(method)} · ${current.days_used} day${current.days_used === 1 ? '' : 's'} of history${current.predicted_kwh !== null ? ` · ${fmtKwh(current.predicted_kwh)} predicted` : ''}`
               : loading
                 ? 'Loading…'
                 : ''}
@@ -444,7 +476,7 @@ export default function ForecastPage() {
         <p className="muted" style={{ marginTop: 0, fontSize: '0.85rem' }}>
           Each complete day is predicted from the days before it only, then compared with what happened.
         </p>
-        <AccuracyTable acc={acc && acc.tag === tag ? acc : undefined} />
+        <AccuracyTable acc={acc} />
       </div>
     </div>
   );
