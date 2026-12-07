@@ -2,6 +2,7 @@
 pub mod auth;
 pub mod energy;
 pub mod error;
+pub mod forecast;
 pub mod jobs;
 pub mod retention;
 pub mod routes;

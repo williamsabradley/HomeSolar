@@ -6,6 +6,7 @@ use crate::AppState;
 pub mod dashboards; // unit 6
 pub mod energy; // unit 5
 pub mod events; // unit 10
+pub mod forecast; // unit 13
 pub mod live; // unit 8
 pub mod registers; // unit 12
 pub mod series; // unit 3
@@ -29,4 +30,5 @@ pub fn router() -> Router<AppState> {
         .merge(events::router())
         .merge(virtuals::router())
         .merge(registers::router())
+        .merge(forecast::router())
 }
