@@ -268,6 +268,8 @@ pub async fn sources(pool: &PgPool) -> anyhow::Result<Sources> {
 }
 
 type TagDays = HashMap<i32, Days>;
+/// (tag_id, local date, max, max with the first hour's last value, min)
+type HourDayRow = (i32, NaiveDate, Option<f64>, Option<f64>, Option<f64>);
 
 fn insert(map: &mut TagDays, tag: i32, d: NaiveDate, s: DayStat) {
     map.entry(tag)
@@ -288,7 +290,7 @@ async fn load_days(
     let from = local_midnight(tz, first).with_timezone(&Utc);
     let to = local_midnight(tz, last + Duration::days(1)).with_timezone(&Utc);
     let mut out = TagDays::new();
-    let rows: Vec<(i32, NaiveDate, Option<f64>, Option<f64>, Option<f64>)> = sqlx::query_as(
+    let rows: Vec<HourDayRow> = sqlx::query_as(
         "SELECT tag_id, (bucket AT TIME ZONE $4)::date AS d, max(max),
                 max(CASE WHEN extract(hour FROM bucket AT TIME ZONE $4) = 0 THEN last ELSE max END),
                 min(min)
@@ -305,7 +307,16 @@ async fn load_days(
     for (tag, d, max, adj, min) in rows {
         if let (Some(max), Some(min)) = (max, min) {
             let adj = adj.unwrap_or(max);
-            insert(&mut out, tag, d, DayStat { max, max_adj: adj, min });
+            insert(
+                &mut out,
+                tag,
+                d,
+                DayStat {
+                    max,
+                    max_adj: adj,
+                    min,
+                },
+            );
         }
     }
     // Days the hourly tier no longer holds: fall back to the daily tier (UTC days).
@@ -624,9 +635,15 @@ mod tests {
 
     #[test]
     fn energy_rules() {
-        let dates: Vec<_> = ["2026-01-01", "2026-01-02", "2026-01-03", "2026-01-04", "2026-01-05"]
-            .map(d)
-            .to_vec();
+        let dates: Vec<_> = [
+            "2026-01-01",
+            "2026-01-02",
+            "2026-01-03",
+            "2026-01-04",
+            "2026-01-05",
+        ]
+        .map(d)
+        .to_vec();
         let mut total = Days::new();
         total.insert(d("2026-01-01"), st(110.0, 100.0));
         total.insert(d("2026-01-02"), st(125.0, 110.0));
@@ -643,7 +660,10 @@ mod tests {
         daily.insert(d("2026-01-04"), st(8.0, 0.0));
         daily.insert(d("2026-01-05"), st(6.0, 0.0));
         let v = daily_energy(&dates, Some(&total), prior, Some(&daily));
-        assert_eq!(v, vec![Some(10.0), Some(15.0), Some(7.0), Some(8.0), Some(6.0)]);
+        assert_eq!(
+            v,
+            vec![Some(10.0), Some(15.0), Some(7.0), Some(8.0), Some(6.0)]
+        );
         // Only a daily counter.
         let v = daily_energy(&dates, None, None, Some(&daily));
         assert_eq!(v, vec![None, None, Some(7.0), Some(8.0), Some(6.0)]);

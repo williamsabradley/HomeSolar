@@ -182,8 +182,16 @@ async fn get_csv(
     Query(q): Query<EnergyQuery>,
 ) -> AppResult<impl IntoResponse> {
     let rep = build(&st, &q).await?;
-    let first = rep.rows.first().map(|r| r.date.to_string()).unwrap_or_default();
-    let last = rep.rows.last().map(|r| r.date.to_string()).unwrap_or_default();
+    let first = rep
+        .rows
+        .first()
+        .map(|r| r.date.to_string())
+        .unwrap_or_default();
+    let last = rep
+        .rows
+        .last()
+        .map(|r| r.date.to_string())
+        .unwrap_or_default();
     let name = format!("energy-{}-{first}-{last}.csv", rep.period);
     Ok((
         [

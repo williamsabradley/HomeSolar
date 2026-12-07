@@ -159,7 +159,10 @@ async fn energy_reports() {
             .map(|i| GEN[i])
             .sum();
         let got = num(&r["generation"]).unwrap_or(0.0);
-        assert!((got - expect).abs() < 1e-9, "week {start}: {got} vs {expect}");
+        assert!(
+            (got - expect).abs() < 1e-9,
+            "week {start}: {got} vs {expect}"
+        );
         total += got;
     }
     // The first week may also hold day D0-1 (its first data: the within-day increase).
@@ -202,14 +205,18 @@ async fn energy_reports() {
     .header(axum::http::header::COOKIE, &t.cookie)
     .body(axum::body::Body::empty())
     .unwrap();
-    let res = tower::ServiceExt::oneshot(t.app.clone(), req).await.unwrap();
+    let res = tower::ServiceExt::oneshot(t.app.clone(), req)
+        .await
+        .unwrap();
     assert_eq!(res.status(), 200);
     let cd = res.headers()[axum::http::header::CONTENT_DISPOSITION]
         .to_str()
         .unwrap()
         .to_string();
     assert!(cd.starts_with("attachment;") && cd.contains(".csv"), "{cd}");
-    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
     let csv = String::from_utf8(bytes.to_vec()).unwrap();
     let lines: Vec<&str> = csv.lines().collect();
     assert_eq!(lines.len(), 8, "{csv}");
