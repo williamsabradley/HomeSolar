@@ -23,7 +23,8 @@ rm -rf "$RUN/bin.prev" "$RUN/web.prev"
 [ -d "$RUN/web" ] && cp -a "$RUN/web" "$RUN/web.prev"
 [ -f "$RUN/registers.yaml" ] && cp "$RUN/registers.yaml" "$RUN/registers.yaml.prev"
 mkdir -p "$RUN/bin"
-cp "$BIN/server" "$BIN/collector" "$RUN/bin/"
+# Copy-then-rename: running binaries can't be overwritten in place ("Text file busy").
+for b in server collector; do cp "$BIN/$b" "$RUN/bin/.$b.new" && mv -f "$RUN/bin/.$b.new" "$RUN/bin/$b"; done
 rm -rf "$RUN/web" && cp -a web/dist "$RUN/web"
 cp registers.yaml "$RUN/registers.yaml"
 git rev-parse --short HEAD > "$RUN/VERSION"
