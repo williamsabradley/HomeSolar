@@ -3,6 +3,7 @@ import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../api/auth';
 import { api } from '../api/client';
 import { useAsync } from '../api/hooks';
+import FaultBanner from './FaultBanner';
 
 const NAV = [
   { to: '/', label: 'Live', end: true },
@@ -81,7 +82,9 @@ export default function Layout({ children }: { children: ReactNode }) {
       </aside>
       <main className="content">
         {/* Unit 10 renders a fault banner here. */}
-        <div id="banner-slot" />
+        <div id="banner-slot">
+          <FaultBanner />
+        </div>
         {children}
       </main>
     </div>
