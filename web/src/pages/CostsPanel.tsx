@@ -126,7 +126,7 @@ function ForecastBody({ f }: { f: ForecastResponse }) {
           <h2>Next {f.days.length} days: predicted net cost and savings</h2>
           <EChart option={option} style={{ height: 300 }} />
           <p className="muted" style={{ fontSize: '0.8rem', margin: '0.4rem 0 0' }}>
-            Bar height = what the day would cost without solar. The band shows the {f.days_used >= 5 ? '10th–90th percentile' : 'min–max'} of net cost
+            {f.days.every((d) => d.net_cost >= 0) && 'Bar height = what the day would cost without solar. '}The band shows the {f.days_used >= 5 ? '10th–90th percentile' : 'min–max'} of net cost
             across the history days used.
           </p>
         </div>

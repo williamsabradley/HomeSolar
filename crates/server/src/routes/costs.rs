@@ -9,6 +9,8 @@
 //! - older: `samples_1h` (rate boundaries are then applied per hour).
 //!
 //! If a finer tier has been rolled out further back than that, the next coarser tier is used.
+//! The bucket in progress is weighted by the time elapsed. Limitation: in half-hour-offset zones
+//! hourly buckets straddle local midnight (they are attributed to the day they start in).
 use std::collections::BTreeMap;
 
 use axum::{
@@ -125,7 +127,9 @@ pub async fn fetch_intervals(
     if let Some(o) = to_dt(tiering::oldest(pool, Tier::M15).await?) {
         cut_15m = cut_15m.max(floor_to(o, 3600) + Duration::hours(1));
     }
-    let cut_15m = cut_15m.min(cut_1m);
+    // Keep cuts aligned to the coarser side's bucket width so no bucket is counted twice.
+    let cut_1m = floor_to(cut_1m, 900);
+    let cut_15m = floor_to(cut_15m.min(cut_1m), 3600);
     let segments = [
         ("samples_1h", 3600i64, from, to.min(cut_15m)),
         ("samples_15m", 900, from.max(cut_15m), to.min(cut_1m)),
@@ -159,12 +163,11 @@ pub async fn fetch_intervals(
                 _ => {}
             }
         }
-        let hours = width as f64 / 3600.0;
-        out.extend(
-            by_bucket
-                .into_iter()
-                .map(|(b, p)| p.interval(b.with_timezone(&tz).naive_local(), hours)),
-        );
+        out.extend(by_bucket.into_iter().map(|(b, p)| {
+            // The bucket still in progress only covers up to now.
+            let secs = (now - b).num_seconds().clamp(0, width);
+            p.interval(b.with_timezone(&tz).naive_local(), secs as f64 / 3600.0)
+        }));
     }
     Ok(out)
 }
@@ -222,22 +225,22 @@ async fn compute(st: &AppState, q: &CostsQuery) -> AppResult<CostsResponse> {
             return Err(bad("to must be after from"));
         }
     }
+    let oldest = oldest_data(&st.pool)
+        .await?
+        .map_or(today, |o| o.with_timezone(&tz).date_naive());
     let first = match from {
         Some(f) => f.with_timezone(&tz).date_naive(),
-        None => match period.default_from(today) {
-            Some(d) => d,
-            None => oldest_data(&st.pool)
-                .await?
-                .map_or(today, |o| o.with_timezone(&tz).date_naive()),
-        },
+        None => period.default_from(today).unwrap_or(oldest),
     };
-    let first = period.start(first);
+    // Rows never start before the oldest data (keeps explicit ranges bounded).
+    let first = period.start(first.max(period.start(oldest)));
     let last = match to {
         Some(t) => (t - Duration::milliseconds(1))
             .with_timezone(&tz)
             .date_naive(),
         None => today,
-    };
+    }
+    .min(today);
     let tariff = load_tariff(&st.pool).await?;
     let lo = local_midnight(tz, first);
     let hi = local_midnight(tz, period.next(period.start(last))).min(now);
@@ -566,7 +569,11 @@ pub fn build_forecast(
     let mut d = m_start;
     while d < m_end {
         if d != today {
-            match hist_days.get(&d).filter(|_| d < today) {
+            let measured = d < today
+                && profiles
+                    .get(&d)
+                    .is_some_and(|p| p.coverage() >= MIN_SLOTS);
+            match hist_days.get(&d).filter(|_| measured) {
                 Some(t) => {
                     month_t.add(t);
                     days_actual += 1;
@@ -717,18 +724,22 @@ async fn get_compare(
     let tz = st.cfg.timezone;
     let now = Utc::now();
     let today = now.with_timezone(&tz).date_naive();
-    let from = match q.from.as_deref() {
-        Some(s) => parse_time(s, now)?,
-        None => local_midnight(tz, today - Duration::days(30)),
+    // Whole local days only (annualising partial days would mix partial energy with full
+    // supply charges): from -> start of its day, to -> start of its day (today is excluded).
+    let day_of = |t: DateTime<Utc>| t.with_timezone(&tz).date_naive();
+    let from_d = match q.from.as_deref() {
+        Some(s) => day_of(parse_time(s, now)?),
+        None => today - Duration::days(30),
     };
-    let to = match q.to.as_deref() {
-        Some(s) => parse_time(s, now)?,
-        None => local_midnight(tz, today),
+    let to_d = match q.to.as_deref() {
+        Some(s) => day_of(parse_time(s, now)?),
+        None => today,
     }
-    .min(now);
-    if to <= from {
-        return Err(bad("to must be after from"));
+    .min(today);
+    if to_d <= from_d {
+        return Err(bad("the range must cover at least one whole past day"));
     }
+    let (from, to) = (local_midnight(tz, from_d), local_midnight(tz, to_d));
     let current = load_tariff(&st.pool).await?;
     let ivs = fetch_intervals(&st.pool, tz, from, to, now).await?;
     let (days_used, plans) = compare(&current, &ivs);
