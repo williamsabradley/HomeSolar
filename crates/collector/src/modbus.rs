@@ -116,7 +116,10 @@ pub fn decode_block(b: &Block, words: &[u16], tags: &[Tag], out: &mut Vec<(i32, 
         let t = &tags[i];
         let off = (t.address as u32 - b.start as u32) as usize;
         let n = t.dtype().words() as usize;
-        match words.get(off..off + n).and_then(|w| sanity::decode(t.dtype(), w)) {
+        match words
+            .get(off..off + n)
+            .and_then(|w| sanity::decode(t.dtype(), w))
+        {
             Some(raw) => out.push((t.id, raw * t.scale)),
             None => {
                 tracing::debug!(tag = %t.key, "discarding invalid raw value");
@@ -134,7 +137,12 @@ pub struct Client {
 }
 
 impl Client {
-    pub async fn connect(host: &str, port: u16, unit_id: u8, opts: Options) -> anyhow::Result<Self> {
+    pub async fn connect(
+        host: &str,
+        port: u16,
+        unit_id: u8,
+        opts: Options,
+    ) -> anyhow::Result<Self> {
         let addr = tokio::time::timeout(opts.timeout, tokio::net::lookup_host((host, port)))
             .await
             .context("dns timeout")??

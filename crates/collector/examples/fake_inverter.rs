@@ -37,7 +37,10 @@ async fn main() -> anyhow::Result<()> {
         .collect();
     let state = State::new(Registers::default());
     let listener = tokio::net::TcpListener::bind(("0.0.0.0", port)).await?;
-    println!("fake inverter on port {port} serving {} registers", tags.len());
+    println!(
+        "fake inverter on port {port} serving {} registers",
+        tags.len()
+    );
     let server = fake::spawn(listener, state.clone());
     let mut sim = Simulator::with_seed(chrono_tz::UTC, 7);
     loop {

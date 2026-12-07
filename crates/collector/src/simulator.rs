@@ -279,7 +279,12 @@ mod tests {
             .map(|m| {
                 let now = start + chrono::Duration::minutes(m);
                 let v = sim.step(now, &tags);
-                (now, v.into_iter().map(|(id, x)| (keys[&id].clone(), x)).collect())
+                (
+                    now,
+                    v.into_iter()
+                        .map(|(id, x)| (keys[&id].clone(), x))
+                        .collect(),
+                )
             })
             .collect()
     }
@@ -299,7 +304,11 @@ mod tests {
         let tags = catalog();
         let mut sim = Simulator::with_seed(chrono_tz::UTC, 1);
         let v = sim.step(Utc::now(), &tags);
-        assert_eq!(v.len(), tags.len(), "simulator should produce every catalog tag");
+        assert_eq!(
+            v.len(),
+            tags.len(),
+            "simulator should produce every catalog tag"
+        );
     }
 
     #[test]
@@ -308,14 +317,20 @@ mod tests {
         for (now, v) in run(7, chrono_tz::Australia::Perth, start, 48) {
             let supply = v["ac_power"] + v["grid_import_power"] + v["battery_discharge_power"];
             let demand = v["load_power"] + v["grid_export_power"] + v["battery_charge_power"];
-            assert!((supply - demand).abs() < 0.01, "{now}: {supply} vs {demand}");
+            assert!(
+                (supply - demand).abs() < 0.01,
+                "{now}: {supply} vs {demand}"
+            );
             assert!((v["ac_power"] - v["pv_power"] * INV_EFF).abs() < 0.01);
             assert!((v["pv_power"] - v["pv1_power"] - v["pv2_power"]).abs() < 0.01);
             assert!((0.0..=100.0).contains(&v["battery_soc"]));
             // Never import and export, or charge and discharge, at the same time.
             assert!(v["grid_import_power"] == 0.0 || v["grid_export_power"] == 0.0);
             assert!(v["battery_charge_power"] == 0.0 || v["battery_discharge_power"] == 0.0);
-            assert!(v.values().all(|x| x.is_finite() && *x >= 0.0), "{now}: {v:?}");
+            assert!(
+                v.values().all(|x| x.is_finite() && *x >= 0.0),
+                "{now}: {v:?}"
+            );
         }
     }
 

@@ -92,7 +92,10 @@ fn approx(m: &HashMap<i32, f64>, id: i32, want: f64) {
     let got = *m
         .get(&id)
         .unwrap_or_else(|| panic!("tag {id} missing: {m:?}"));
-    assert!((got - want).abs() < 1e-9, "tag {id}: got {got}, want {want}");
+    assert!(
+        (got - want).abs() < 1e-9,
+        "tag {id}: got {got}, want {want}"
+    );
 }
 
 #[tokio::test]
@@ -123,7 +126,10 @@ async fn reads_and_decodes_with_illegal_block_skipped() {
     assert_eq!(out.errors.len(), 1, "{:?}", out.errors);
     assert_eq!(out.errors[0].block, "fc4 500+3");
     assert!(
-        out.errors[0].error.to_lowercase().contains("illegal data address"),
+        out.errors[0]
+            .error
+            .to_lowercase()
+            .contains("illegal data address"),
         "{}",
         out.errors[0].error
     );
@@ -162,19 +168,31 @@ async fn poller_reconnects_with_backoff_and_reports_failures() {
     state.set_mute(true);
     let poll = p.poll(&target, Utc::now(), &tags).await;
     assert!(poll.values.is_empty());
-    assert!(poll.error.as_deref().unwrap().contains("timeout"), "{:?}", poll.error);
+    assert!(
+        poll.error.as_deref().unwrap().contains("timeout"),
+        "{:?}",
+        poll.error
+    );
     assert!(!p.connected());
     assert_eq!(p.consecutive_failures, 1);
 
     // While backing off no connection is attempted.
     let poll = p.poll(&target, Utc::now(), &tags).await;
-    assert!(poll.error.as_deref().unwrap().contains("retrying"), "{:?}", poll.error);
+    assert!(
+        poll.error.as_deref().unwrap().contains("retrying"),
+        "{:?}",
+        poll.error
+    );
     assert_eq!(p.consecutive_failures, 2);
 
     // After the backoff the connect is refused.
     tokio::time::sleep(Duration::from_millis(250)).await;
     let poll = p.poll(&target, Utc::now(), &tags).await;
-    assert!(poll.error.as_deref().unwrap().contains("connect"), "{:?}", poll.error);
+    assert!(
+        poll.error.as_deref().unwrap().contains("connect"),
+        "{:?}",
+        poll.error
+    );
     assert_eq!(p.consecutive_failures, 3);
 
     // Server comes back on the same port: reconnect after the (doubled) backoff.
@@ -211,7 +229,14 @@ async fn all_blocks_illegal_is_a_failed_poll() {
     let mut p = Poller::with_parts(Simulator::with_seed(chrono_tz::UTC, 1), Backoff::default());
     let poll = p.poll(&target, Utc::now(), &tags()).await;
     assert!(poll.values.is_empty());
-    assert!(poll.error.as_deref().unwrap().starts_with("all 4 blocks failed"), "{:?}", poll.error);
+    assert!(
+        poll.error
+            .as_deref()
+            .unwrap()
+            .starts_with("all 4 blocks failed"),
+        "{:?}",
+        poll.error
+    );
     assert!(p.connected(), "exceptions must not drop the connection");
     assert_eq!(p.consecutive_failures, 1);
     server.abort();

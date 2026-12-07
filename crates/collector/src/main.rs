@@ -59,8 +59,12 @@ async fn load_live(pool: &PgPool, cfg: &Config, prev: Option<&Live>) -> Live {
             .unwrap_or_else(|| env_ms(env, default))
     };
     let opts = Options {
-        request_delay: Duration::from_millis(extra("request_delay_ms", "MODBUS_REQUEST_DELAY_MS", 50).min(5000)),
-        timeout: Duration::from_millis(extra("timeout_ms", "MODBUS_TIMEOUT_MS", 3000).clamp(100, 60_000)),
+        request_delay: Duration::from_millis(
+            extra("request_delay_ms", "MODBUS_REQUEST_DELAY_MS", 50).min(5000),
+        ),
+        timeout: Duration::from_millis(
+            extra("timeout_ms", "MODBUS_TIMEOUT_MS", 3000).clamp(100, 60_000),
+        ),
     };
     let simulator = cfg.simulator || ms.simulator || ms.host.trim().is_empty();
     Live {
