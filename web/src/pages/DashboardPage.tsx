@@ -1,7 +1,7 @@
 // Unit 6: a user-built dashboard page (/d/:slug). View mode renders the widgets on a responsive
 // 12-column grid (one column on phones); edit mode adds drag/resize, an "Add widget" dialog,
 // per-widget edit/duplicate/delete and save/cancel with an unsaved-changes guard.
-import { Component, type ErrorInfo, type ReactNode, useCallback, useEffect, useMemo, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Link, useParams, useSearchParams } from 'react-router-dom';
 import { Responsive, WidthProvider, type Layout } from 'react-grid-layout';
 import { api } from '../api/client';
@@ -27,6 +27,7 @@ import {
   stackedLayout,
 } from './DashboardUtil';
 import DashboardWidgetDialog from './DashboardWidgetDialog';
+import WidgetBoundary from './DashboardWidgetBoundary';
 import './Dashboard.css';
 
 const Grid = WidthProvider(Responsive);
@@ -69,7 +70,8 @@ function DashboardEditor({ dash, onSaved }: { dash: Dashboard; onSaved: (d: Dash
   const [dialog, setDialog] = useState<{ edit?: WidgetDef } | null>(null);
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ text: string; error?: boolean } | null>(null);
-  const [mobile, setMobile] = useState(() => window.innerWidth < MOBILE_BP + 240);
+  // WidthProvider first renders at 1280 px ('lg'); onBreakpointChange then reports the real breakpoint.
+  const [mobile, setMobile] = useState(false);
   const [kiosk, setKiosk] = useState(() => params.get('kiosk') === '1');
 
   const editing = draft !== null;
@@ -88,13 +90,20 @@ function DashboardEditor({ dash, onSaved }: { dash: Dashboard; onSaved: (d: Dash
   const flash = (text: string, isError = false) => setMsg({ text, error: isError });
 
   // ---- options (range / refresh): staged in edit mode, saved at once in view mode ----
+  // Latest saved options, updated optimistically so quick successive changes don't undo each other.
+  const savedOpts = useRef(dash.options);
+  useEffect(() => {
+    savedOpts.current = dash.options;
+  }, [dash.options]);
   const setOptions = async (patch: Record<string, unknown>) => {
     if (draft) {
       setDraft({ ...draft, options: { ...draft.options, ...patch } });
       return;
     }
+    const options = { ...savedOpts.current, ...patch };
+    savedOpts.current = options;
     try {
-      onSaved(await dashboardsApi.update(dash.id, { options: { ...dash.options, ...patch } }));
+      onSaved(await dashboardsApi.update(dash.id, { options }));
     } catch (e) {
       flash(`Could not save: ${errText(e)}`, true);
     }
@@ -373,25 +382,4 @@ function WidgetCell({ def, range, editing, onEdit, onDuplicate, onRemove }: { de
       <WidgetBoundary resetKey={JSON.stringify(def)}>{C ? <C def={def} range={range} /> : <div className="hs-state error">Unknown widget type “{def.type}”</div>}</WidgetBoundary>
     </WidgetFrame>
   );
-}
-
-/** Keeps one broken widget from taking down the whole dashboard. */
-class WidgetBoundary extends Component<{ resetKey: string; children: ReactNode }, { error?: string; key: string }> {
-  state: { error?: string; key: string } = { key: this.props.resetKey };
-
-  static getDerivedStateFromError(e: unknown) {
-    return { error: e instanceof Error ? e.message : String(e) };
-  }
-
-  static getDerivedStateFromProps(p: { resetKey: string }, s: { error?: string; key: string }) {
-    return p.resetKey !== s.key ? { error: undefined, key: p.resetKey } : null;
-  }
-
-  componentDidCatch(e: unknown, info: ErrorInfo) {
-    console.error('widget crashed', e, info.componentStack);
-  }
-
-  render() {
-    return this.state.error ? <div className="hs-state error">Widget error: {this.state.error}</div> : this.props.children;
-  }
 }

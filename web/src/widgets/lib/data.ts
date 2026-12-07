@@ -173,6 +173,7 @@ export function useLatest(): LatestSnapshot & { loading: boolean } {
     }
     return () => {
       latestSubs.delete(setSnap);
+      if (latestSubs.size === 0) window.removeEventListener(REFRESH_EVENT, refreshLatest);
       if (latestSubs.size === 0 && latestTimer) {
         clearInterval(latestTimer);
         latestTimer = undefined;

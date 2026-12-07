@@ -97,6 +97,11 @@ fn validate_slug(v: &Value) -> AppResult<String> {
     if RESERVED_SLUGS.contains(&s) {
         return Err(bad(format!("slug {s:?} is reserved")));
     }
+    if s.chars().all(|c| c.is_ascii_digit()) {
+        return Err(bad(
+            "slug must not be all digits (it would shadow a dashboard id)",
+        ));
+    }
     Ok(s.to_string())
 }
 
@@ -182,7 +187,9 @@ pub fn validate_options(v: Value) -> AppResult<Value> {
     let o = as_object(v, "options")?;
     match o.get("range") {
         None | Some(Value::Null) | Some(Value::String(_)) => {}
-        Some(Value::Object(r)) if r.contains_key("from") => {}
+        Some(Value::Object(r))
+            if r.get("from").is_some_and(valid_endpoint)
+                && r.get("to").is_none_or(|t| t.is_null() || valid_endpoint(t)) => {}
         Some(_) => return Err(bad("options.range must be a string or {from,to}")),
     }
     match o.get("refresh_s") {
@@ -195,6 +202,15 @@ pub fn validate_options(v: Value) -> AppResult<Value> {
         }
     }
     Ok(Value::Object(o))
+}
+
+/// A range endpoint: a number (epoch ms) or a non-empty string ('now-6h', RFC3339, ...).
+fn valid_endpoint(v: &Value) -> bool {
+    match v {
+        Value::Number(_) => true,
+        Value::String(s) => !s.trim().is_empty(),
+        _ => false,
+    }
 }
 
 // ---------- slugs ----------
@@ -222,6 +238,10 @@ pub fn slugify(title: &str) -> String {
     let mut s: String = s.trim_end_matches('-').chars().take(48).collect();
     while s.ends_with('-') {
         s.pop();
+    }
+    // Never all digits: GET /dashboards/:slug falls back to ids.
+    if !s.is_empty() && s.chars().all(|c| c.is_ascii_digit()) {
+        s = format!("d-{s}");
     }
     if s.is_empty() || RESERVED_SLUGS.contains(&s.as_str()) {
         s = if s.is_empty() {
@@ -449,15 +469,14 @@ async fn duplicate(
     Path(id): Path<String>,
 ) -> AppResult<Json<Dashboard>> {
     let cur = fetch_by_id(&st.pool, parse_id(&id)?).await?;
-    let mut title = format!("{} (copy)", cur.title);
-    if title.chars().count() > MAX_TITLE {
-        title = title.chars().take(MAX_TITLE).collect();
-    }
+    const SUFFIX: &str = " (copy)";
+    let base: String = cur.title.chars().take(MAX_TITLE - SUFFIX.len()).collect();
+    let title = format!("{}{SUFFIX}", base.trim_end());
     Ok(Json(
         insert(
             &st.pool,
             &slugify(&title),
-            title.trim(),
+            &title,
             &cur.widgets,
             &cur.options,
         )
@@ -535,6 +554,11 @@ mod tests {
         assert_eq!(slugify("Énergie été"), "energie-ete");
         assert_eq!(slugify("!!!"), "dashboard");
         assert_eq!(slugify("Order"), "order-page");
+        assert_eq!(slugify("2025"), "d-2025");
+        assert!(validate_slug(&json!("2025")).is_err());
+        assert!(validate_options(json!({"range": {"from": null}})).is_err());
+        assert!(validate_options(json!({"range": {"from": "now-1d", "to": true}})).is_err());
+        assert!(validate_options(json!({"range": {"from": 1, "to": 2}})).is_ok());
         assert_eq!(slugify(&"x".repeat(80)).len(), 48);
         assert!(validate_slug(&json!("ok-slug-2")).is_ok());
         for bad in ["", "-a", "a-", "A", "a b", "order", "import"] {

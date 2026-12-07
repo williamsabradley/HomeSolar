@@ -5,6 +5,7 @@ import type { Tag, TimeRange, WidgetDef } from '../api/types';
 import { getWidget, listWidgets, WidgetFrame, type WidgetType } from '../widgets';
 import { bottomY, newWidgetId } from './DashboardUtil';
 import { DashboardModal } from './DashboardModal';
+import WidgetBoundary from './DashboardWidgetBoundary';
 
 interface Props {
   /** Widget being edited; undefined to add a new one. */
@@ -29,7 +30,12 @@ export default function DashboardWidgetDialog({ initial, widgets, tags, tagsErro
 
   const pickType = (t: WidgetType) => {
     if (def) {
-      setDef({ ...def, type: t.type, tags: fitTags(def.tags, t) });
+      if (t.type === def.type) return;
+      // Options are type-specific: keep only the generic ones. A new widget also takes the new default size.
+      const keep: Record<string, unknown> = {};
+      for (const k of ['range', 'colors']) if (def.options[k] !== undefined) keep[k] = def.options[k];
+      const size = initial ? {} : t.defaultSize;
+      setDef({ ...def, ...size, type: t.type, tags: fitTags(def.tags, t), options: keep });
       return;
     }
     setDef({
@@ -108,7 +114,9 @@ export default function DashboardWidgetDialog({ initial, widgets, tags, tagsErro
             <div className="hs-dlg-preview-box">
               {wt ? (
                 <WidgetFrame title={def.title || wt.label}>
-                  <wt.component def={def} range={range} />
+                  <WidgetBoundary resetKey={JSON.stringify(def)}>
+                    <wt.component def={def} range={range} />
+                  </WidgetBoundary>
                 </WidgetFrame>
               ) : (
                 <div className="hs-state">Unknown widget type</div>
