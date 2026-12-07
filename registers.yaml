@@ -1,0 +1,73 @@
+# Growatt SPH (hybrid) Modbus register catalog.
+# fc: 4 = input registers (function 04), 3 = holding (function 03)
+# dtype: u16 | i16 | u32 | i32  (32-bit = high word first)
+# kind:  gauge (instantaneous) | counter (monotonic lifetime total) | daily (resets at midnight) | state (enum code)
+# verified: true = tested on this inverter by the owner; false = from Growatt protocol doc, verify on device.
+# Seeded into the `tags` table by key on server start (existing rows keep their `enabled` flag).
+registers:
+  # --- 1. Essential (verified) ---
+  - { key: inverter_status,   name: Inverter Status,        grp: essential, address: 0,   dtype: u16, scale: 1,   unit: "",   kind: state,   verified: true }
+  - { key: pv_power,          name: Solar DC Power,         grp: essential, address: 1,   dtype: u32, scale: 0.1, unit: W,    kind: gauge,   verified: true }
+  - { key: ac_power,          name: Solar AC Power,         grp: essential, address: 35,  dtype: u32, scale: 0.1, unit: W,    kind: gauge,   verified: true }
+  - { key: gen_today,         name: Daily Generation,       grp: essential, address: 53,  dtype: u32, scale: 0.1, unit: kWh,  kind: daily,   verified: true }
+  - { key: gen_total,         name: Lifetime Generation,    grp: essential, address: 55,  dtype: u32, scale: 0.1, unit: kWh,  kind: counter, verified: true }
+  - { key: inverter_temp,     name: Inverter Temperature,   grp: essential, address: 93,  dtype: u16, scale: 0.1, unit: "°C", kind: gauge,   verified: true }
+  - { key: max_output_power,  name: Maximum Output Power,   grp: essential, address: 102, dtype: u32, scale: 0.1, unit: W,    kind: gauge,   verified: true }
+  - { key: derating_mode,     name: Derating Mode,          grp: essential, address: 104, dtype: u16, scale: 1,   unit: "",   kind: state,   verified: true }
+  - { key: fault_code,        name: Fault Code,             grp: essential, address: 105, dtype: u16, scale: 1,   unit: "",   kind: state,   verified: true }
+
+  # --- 2. Solar panels (verified) ---
+  - { key: pv1_voltage,       name: PV1 Voltage,            grp: pv, address: 3,  dtype: u16, scale: 0.1, unit: V,   kind: gauge, verified: true }
+  - { key: pv1_current,       name: PV1 Current,            grp: pv, address: 4,  dtype: u16, scale: 0.1, unit: A,   kind: gauge, verified: true }
+  - { key: pv1_power,         name: PV1 Power,              grp: pv, address: 5,  dtype: u32, scale: 0.1, unit: W,   kind: gauge, verified: true }
+  - { key: pv2_voltage,       name: PV2 Voltage,            grp: pv, address: 7,  dtype: u16, scale: 0.1, unit: V,   kind: gauge, verified: true }
+  - { key: pv2_current,       name: PV2 Current,            grp: pv, address: 8,  dtype: u16, scale: 0.1, unit: A,   kind: gauge, verified: true }
+  - { key: pv2_power,         name: PV2 Power,              grp: pv, address: 9,  dtype: u32, scale: 0.1, unit: W,   kind: gauge, verified: true }
+  - { key: pv1_energy_today,  name: PV1 Daily Energy,       grp: pv, address: 59, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: true }
+  - { key: pv2_energy_today,  name: PV2 Daily Energy,       grp: pv, address: 63, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: true }
+  # extras
+  - { key: pv1_energy_total,  name: PV1 Lifetime Energy,    grp: pv, address: 61, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+  - { key: pv2_energy_total,  name: PV2 Lifetime Energy,    grp: pv, address: 65, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+  - { key: pv_energy_total,   name: PV Lifetime Energy,     grp: pv, address: 91, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+
+  # --- 3. Grid / AC output (verified) ---
+  - { key: grid_frequency,    name: Grid Frequency,         grp: grid, address: 37, dtype: u16, scale: 0.01, unit: Hz, kind: gauge, verified: true }
+  - { key: l1_voltage,        name: L1 Voltage,             grp: grid, address: 38, dtype: u16, scale: 0.1,  unit: V,  kind: gauge, verified: true }
+  - { key: l1_current,        name: L1 Current,             grp: grid, address: 39, dtype: u16, scale: 0.1,  unit: A,  kind: gauge, verified: true }
+  - { key: l2_voltage,        name: L2 Voltage,             grp: grid, address: 42, dtype: u16, scale: 0.1,  unit: V,  kind: gauge, verified: true }
+  - { key: l2_current,        name: L2 Current,             grp: grid, address: 43, dtype: u16, scale: 0.1,  unit: A,  kind: gauge, verified: true }
+  - { key: l3_voltage,        name: L3 Voltage,             grp: grid, address: 46, dtype: u16, scale: 0.1,  unit: V,  kind: gauge, verified: true }
+  - { key: l3_current,        name: L3 Current,             grp: grid, address: 47, dtype: u16, scale: 0.1,  unit: A,  kind: gauge, verified: true }
+  # extras
+  - { key: l1_power,          name: L1 Output Power,        grp: grid, address: 40, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: false }
+  - { key: l2_power,          name: L2 Output Power,        grp: grid, address: 44, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: false }
+  - { key: l3_power,          name: L3 Output Power,        grp: grid, address: 48, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: false }
+
+  # --- 4. System extras (unverified) ---
+  - { key: work_time_total,   name: Total Work Time,        grp: system, address: 57, dtype: u32, scale: 0.000138889, unit: h, kind: counter, verified: false, description: "raw unit 0.5 s" }
+  - { key: ipm_temp,          name: IPM Temperature,        grp: system, address: 94, dtype: u16, scale: 0.1, unit: "°C", kind: gauge, verified: false }
+  - { key: bus_voltage_p,     name: P-Bus Voltage,          grp: system, address: 98, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: false }
+  - { key: bus_voltage_n,     name: N-Bus Voltage,          grp: system, address: 99, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: false }
+
+  # --- 5. SPH storage / battery / house (input registers 1000+, unverified) ---
+  - { key: storage_status,    name: Storage Work Mode,      grp: battery, address: 1000, dtype: u16, scale: 1,    unit: "",   kind: state, verified: false }
+  - { key: battery_discharge_power, name: Battery Discharge Power, grp: battery, address: 1009, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false }
+  - { key: battery_charge_power,    name: Battery Charge Power,    grp: battery, address: 1011, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false }
+  - { key: battery_voltage,   name: Battery Voltage,        grp: battery, address: 1013, dtype: u16, scale: 0.01, unit: V,    kind: gauge, verified: false }
+  - { key: battery_soc,       name: Battery SOC,            grp: battery, address: 1014, dtype: u16, scale: 1,    unit: "%",  kind: gauge, verified: false }
+  - { key: battery_temp,      name: Battery Temperature,    grp: battery, address: 1040, dtype: u16, scale: 0.1,  unit: "°C", kind: gauge, verified: false }
+  - { key: grid_import_power, name: Grid Import Power,      grp: grid,    address: 1021, dtype: u32, scale: 0.1,  unit: W,    kind: gauge, verified: false }
+  - { key: grid_export_power, name: Grid Export Power,      grp: grid,    address: 1029, dtype: u32, scale: 0.1,  unit: W,    kind: gauge, verified: false }
+  - { key: load_power,        name: House Load Power,       grp: essential, address: 1037, dtype: u32, scale: 0.1, unit: W,   kind: gauge, verified: false }
+
+  # --- 6. SPH energy counters (unverified) ---
+  - { key: import_today,      name: Grid Import Today,      grp: energy, address: 1044, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
+  - { key: import_total,      name: Grid Import Lifetime,   grp: energy, address: 1046, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+  - { key: export_today,      name: Grid Export Today,      grp: energy, address: 1048, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
+  - { key: export_total,      name: Grid Export Lifetime,   grp: energy, address: 1050, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+  - { key: discharge_today,   name: Battery Discharge Today,    grp: energy, address: 1052, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
+  - { key: discharge_total,   name: Battery Discharge Lifetime, grp: energy, address: 1054, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+  - { key: charge_today,      name: Battery Charge Today,       grp: energy, address: 1056, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
+  - { key: charge_total,      name: Battery Charge Lifetime,    grp: energy, address: 1058, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+  - { key: load_today,        name: House Consumption Today,    grp: energy, address: 1060, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
+  - { key: load_total,        name: House Consumption Lifetime, grp: energy, address: 1062, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }

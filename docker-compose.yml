@@ -1,0 +1,58 @@
+# HomeSolar production stack.  `cp .env.example .env`, edit, then `docker compose up -d --build`.
+name: homesolar
+
+x-app-env: &app-env
+  DATABASE_URL: postgres://homesolar:${DB_PASSWORD:-homesolar}@db:5432/homesolar
+  TZ: ${TZ:-UTC}
+  RUST_LOG: ${RUST_LOG:-info}
+  SIMULATOR: ${SIMULATOR:-0}
+  MODBUS_HOST: ${MODBUS_HOST:-}
+  MODBUS_PORT: ${MODBUS_PORT:-502}
+  MODBUS_UNIT_ID: ${MODBUS_UNIT_ID:-1}
+  POLL_INTERVAL_S: ${POLL_INTERVAL_S:-5}
+
+services:
+  db:
+    image: timescale/timescaledb:latest-pg16
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: homesolar
+      POSTGRES_PASSWORD: ${DB_PASSWORD:-homesolar}
+      POSTGRES_DB: homesolar
+      TS_TUNE_MEMORY: 1GB
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U homesolar -d homesolar"]
+      interval: 5s
+      retries: 30
+    shm_size: 256m
+
+  server:
+    build: .
+    image: homesolar:latest
+    restart: unless-stopped
+    command: ["server"]
+    environment:
+      <<: *app-env
+      HTTP_PORT: "9000"
+      ADMIN_USER: ${ADMIN_USER:-admin}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-test-password}
+      SESSION_SECRET: ${SESSION_SECRET:-}
+      MAX_DB_GB: ${MAX_DB_GB:-10}
+    ports:
+      - "${HTTP_PORT:-9000}:9000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+  collector:
+    image: homesolar:latest
+    restart: unless-stopped
+    command: ["collector"]
+    environment: *app-env
+    depends_on:
+      - server
+
+volumes:
+  db-data:

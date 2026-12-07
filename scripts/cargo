@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Run cargo inside Docker (the host has no C toolchain). Shares a registry + target cache
+# across all worktrees in ~/.cache/homesolar. Uses host networking so tests reach the dev DB.
+#   scripts/cargo build | test | clippy ...
+set -euo pipefail
+CACHE="${HOMESOLAR_CACHE:-$HOME/.cache/homesolar}"
+mkdir -p "$CACHE/cargo" "$CACHE/target"
+IMAGE=homesolar-rust-dev:latest
+if ! docker image inspect "$IMAGE" >/dev/null 2>&1; then
+  docker build -q -t "$IMAGE" -f "$(dirname "$0")/docker/rust-dev.Dockerfile" "$(dirname "$0")/docker" >/dev/null
+fi
+TTY=""; [ -t 0 ] && TTY="-t"
+exec docker run --rm -i $TTY --network host --user "$(id -u):$(id -g)" \
+  -e CARGO_HOME=/cache/cargo -e CARGO_TARGET_DIR=/cache/target -e CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-1}" \
+  -e DATABASE_URL -e RUST_LOG -e RUST_BACKTRACE \
+  -v "$CACHE:/cache" -v "$PWD:$PWD" -w "$PWD" \
+  "$IMAGE" cargo "$@"

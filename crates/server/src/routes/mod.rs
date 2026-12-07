@@ -1,0 +1,28 @@
+//! Protected API routes (all require login). Each unit owns one module.
+use axum::Router;
+
+use crate::AppState;
+
+pub mod dashboards; // unit 6
+pub mod energy; // unit 5
+pub mod events; // unit 10
+pub mod live; // unit 8
+pub mod series; // unit 3
+pub mod settings; // unit 2
+pub mod storage; // unit 4
+pub mod tags; // unit 2
+pub mod trends; // unit 9
+pub mod util;
+
+pub fn router() -> Router<AppState> {
+    Router::new()
+        .merge(tags::router())
+        .merge(settings::router())
+        .merge(series::router())
+        .merge(storage::router())
+        .merge(energy::router())
+        .merge(dashboards::router())
+        .merge(live::router())
+        .merge(trends::router())
+        .merge(events::router())
+}

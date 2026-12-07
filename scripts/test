@@ -1,0 +1,17 @@
+#!/usr/bin/env bash
+# Run all tests: Rust (unit + integration against the shared dev DB) and web (vitest + typecheck).
+#   scripts/test          everything
+#   scripts/test rust     only Rust  (extra args go to cargo test)
+#   scripts/test web      only web
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+cd "$ROOT"
+what="${1:-all}"; shift || true
+if [ "$what" = all ] || [ "$what" = rust ]; then
+  DATABASE_URL="$(scripts/devdb homesolar_test)" scripts/cargo test "$@"
+fi
+if [ "$what" = all ] || [ "$what" = web ]; then
+  [ -d web/node_modules ] || scripts/npm install --no-audit --no-fund
+  scripts/npm run typecheck
+  scripts/npm test
+fi

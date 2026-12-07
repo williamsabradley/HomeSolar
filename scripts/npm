@@ -1,0 +1,10 @@
+#!/usr/bin/env bash
+# Run npm for web/ inside Docker (Node is not installed on the host).
+#   scripts/npm install | run build | test ...
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+CACHE="${HOMESOLAR_CACHE:-$HOME/.cache/homesolar}"
+mkdir -p "$CACHE/npm"
+TTY=""; [ -t 0 ] && TTY="-t"
+exec docker run --rm -i $TTY --network host --user "$(id -u):$(id -g)" -e HOME=/tmp -e npm_config_cache=/cache/npm \
+  -e API_URL -v "$CACHE:/cache" -v "$ROOT/web:$ROOT/web" -w "$ROOT/web" node:22-alpine npm "$@"
