@@ -40,6 +40,8 @@ pub struct Poller {
     target: Option<Target>,
     backoff: Backoff,
     retry_at: Option<Instant>,
+    /// Why the connection is down (shown while backing off).
+    down_reason: Option<String>,
     filter: sanity::Filter,
     ever_connected: bool,
     /// Counter baselines from [`Poller::restore`], re-applied when the target changes.
@@ -62,6 +64,7 @@ impl Poller {
             target: None,
             backoff,
             retry_at: None,
+            down_reason: None,
             filter: sanity::Filter::new(),
             ever_connected: false,
             restored: Vec::new(),
@@ -171,7 +174,8 @@ impl Poller {
                     let left = at - now;
                     return Poll {
                         error: Some(format!(
-                            "not connected; retrying in {:.0}s",
+                            "not connected ({}); retrying in {:.0}s",
+                            self.down_reason.as_deref().unwrap_or("backing off"),
                             left.as_secs_f64().ceil()
                         )),
                         ..Poll::default()
@@ -190,6 +194,7 @@ impl Poller {
                 Err(e) => {
                     let d = self.schedule_retry();
                     tracing::warn!("modbus connect failed (retry in {d:?}): {e:#}");
+                    self.down_reason = Some(format!("connect failed: {e:#}"));
                     return Poll {
                         error: Some(format!("connect failed: {e:#}")),
                         ..Poll::default()
@@ -217,6 +222,7 @@ impl Poller {
                 self.drop_client();
                 let d = self.schedule_retry();
                 tracing::warn!("modbus read failed, reconnecting in {d:?}: {e:#}");
+                self.down_reason = Some(format!("{e:#}"));
                 Poll {
                     error: Some(format!("{e:#}")),
                     ..Poll::default()

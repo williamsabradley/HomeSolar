@@ -6,7 +6,7 @@
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::{Duration, Instant};
 
-use chrono::Utc;
+use chrono::{SubsecRound, Utc};
 use collector::modbus::Options;
 use collector::poller::{Poller, Target};
 use collector::{schedule, virtuals, writer};
@@ -140,7 +140,7 @@ async fn main() -> anyhow::Result<()> {
             if fresh.target != live.target {
                 // New connection settings: apply immediately (this one sample is off-grid).
                 live = fresh;
-                ts = Utc::now();
+                ts = Utc::now().trunc_subsecs(3);
                 break;
             }
             if fresh.interval != live.interval {
@@ -180,7 +180,12 @@ async fn main() -> anyhow::Result<()> {
 
         let mut poll = poller.poll(&live.target, ts, &tags).await;
         if let Some(e) = &poll.error {
-            tracing::warn!("poll failed: {e}");
+            // Avoid a warning every poll during an outage (the poller logs each connect).
+            if poller.consecutive_failures <= 1 {
+                tracing::warn!("poll failed: {e}");
+            } else {
+                tracing::debug!("poll failed: {e}");
+            }
         } else {
             // Derived/virtual tags computed from this poll's values (unit 11).
             let derived = virtuals::evaluate(&virtual_tags, &tags, &poll.values);

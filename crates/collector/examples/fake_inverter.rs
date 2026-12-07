@@ -49,7 +49,11 @@ async fn main() -> anyhow::Result<()> {
         tags.len()
     );
     let server = fake::spawn(listener, state.clone());
-    let mut sim = Simulator::with_seed(chrono_tz::UTC, 7);
+    let tz = std::env::var("TZ")
+        .ok()
+        .and_then(|t| t.parse().ok())
+        .unwrap_or(chrono_tz::UTC);
+    let mut sim = Simulator::with_seed(tz, 7);
     loop {
         let values = sim.step(chrono::Utc::now(), &tags);
         {

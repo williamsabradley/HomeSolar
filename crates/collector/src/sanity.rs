@@ -9,8 +9,13 @@ use std::collections::HashMap;
 
 use common::registers::{DType, Tag};
 
-/// Allowed backwards drift for counters (absolute, in scaled units) to absorb float noise.
+/// Allowed backwards drift for counters (absolute, in scaled units) to absorb float noise;
+/// a relative 1e-9 of the value is added on top.
 pub const COUNTER_EPSILON: f64 = 1e-6;
+
+fn eps(v: f64) -> f64 {
+    COUNTER_EPSILON + v.abs() * 1e-9
+}
 /// Consecutive lower readings needed to accept a counter reset.
 pub const RESET_CONFIRM: u32 = 3;
 
@@ -76,14 +81,14 @@ impl Filter {
             self.last.insert(id, v);
             return true;
         };
-        if v >= last - COUNTER_EPSILON {
+        if v >= last - eps(last) {
             self.pending.remove(&id);
             self.last.insert(id, v.max(last));
             return true;
         }
         // Went backwards: hold it until confirmed as a genuine reset.
         let entry = self.pending.entry(id).or_insert((v, 0));
-        if v >= entry.0 - COUNTER_EPSILON {
+        if v >= entry.0 - eps(entry.0) {
             entry.1 += 1;
         } else {
             *entry = (v, 1);
