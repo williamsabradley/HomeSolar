@@ -68,10 +68,24 @@ Tags can be given by id or by key.
 - After backfilling or rewriting old raw samples, call `server::tiering::refresh_all(pool, Some(from), Some(to))`. Do not refresh a window whose raw data has already been dropped: that would erase its aggregates.
 - `GET /series/tiers` returns `[{tier,bucket_s,oldest,newest}]`, finest first. `bucket_s` is 0 for raw, and `oldest`/`newest` are epoch ms or null when the tier is empty.
 
-**Unit 4: storage** (`routes/storage.rs`)
-- `GET /storage` returns `{max_db_gb, total_bytes, tables:[{name,bytes,oldest,newest}], last_rollover}`.
-- `PUT /storage` takes `{max_db_gb}`.
-- `POST /storage/rollover` runs the rollover now and returns `{dropped_chunks:[...]}`.
+**Unit 4: storage** (`routes/storage.rs`, `retention.rs`, migration `0104_compression.sql`)
+- `GET /storage` returns `{max_db_gb, target_fraction, total_bytes, tables:[TableInfo], last_check, last_rollover}`.
+  `total_bytes` is `pg_database_size`. `TableInfo` is `{name, tier, bytes, compressed_bytes?, uncompressed_bytes?, chunks,
+  compressed_chunks, oldest, newest, keep_days}`, one per existing tier in rollover order: `samples` (raw), `samples_1m`,
+  `samples_15m`, `samples_1h`, `samples_1d` (aggregates are discovered at runtime, so absent ones are omitted).
+  `bytes` includes indexes and compressed data; `compressed_bytes`/`uncompressed_bytes` (after/before compression) are present only when
+  chunks are compressed. `keep_days` is the minimum coverage rollover always keeps (null = never dropped automatically).
+  `last_rollover` is a `RolloverSummary` or null.
+- `PUT /storage` takes `{max_db_gb}` (0.05..10000, else 400) and returns it. Stored in settings key `storage`.
+- `POST /storage/rollover` runs the rollover now and returns `RolloverSummary {ts, max_db_gb, before_bytes, after_bytes,
+  dropped_chunks:[{table, range_start, range_end}], still_over_cap, message}`. Nothing is dropped while the DB is under the cap.
+- Policy (background job: ~1 min after start, then every 10 min): when `pg_database_size` exceeds the cap, all aggregates are
+  refreshed up to now-1d, then the oldest chunks are dropped one at a time (re-measuring after each) until the size is under
+  95% of the cap: raw first (keep 4 days), then `samples_1m` (keep 14 d), then `samples_15m` (keep 90 d); only if still over,
+  `samples_1h` (keep 90 d). `samples_1d` is never dropped; if the cap still cannot be met, a warning event is logged.
+  Keep windows exceed unit 3's refresh lookbacks (raw 3 d, 1m 7 d, 15m 30 d, 1h 90 d). Each tier's drops are logged as an
+  `events` row (severity info, source system, "Rollover dropped N raw chunks before ..."). The latest summary is kept in
+  settings key `storage_status` `{last_check, last_rollover}`. Raw chunks older than 7 days are compressed (segmentby tag_id).
 
 **Unit 5: energy** (`routes/energy.rs`)
 - `GET /energy?period=day|week|month|year&from&to` returns `{period, rows:[{start, generation, consumption, import, export, charge, discharge, self_consumption_pct, self_sufficiency_pct}]}` in kWh. Boundaries use the TZ env setting.
