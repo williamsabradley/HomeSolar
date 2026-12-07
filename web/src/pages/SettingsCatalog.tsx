@@ -1,4 +1,4 @@
-import { type FormEvent, Fragment, useMemo, useState } from 'react';
+import { type FormEvent, Fragment, useEffect, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { api, ApiError } from '../api/client';
 import { useAsync } from '../api/hooks';
@@ -13,6 +13,7 @@ import {
   settingsApi,
   type TestReadResult,
 } from './SettingsApi';
+import { type RegisterPrefill, TestBadge, verifyApi } from './SettingsVerify';
 
 interface Draft {
   name: string;
@@ -49,7 +50,15 @@ function TestReadView({ st }: { st: ReadState }) {
   );
 }
 
-function AddRegisterForm({ groups, onAdded }: { groups: string[]; onAdded: () => void }) {
+function AddRegisterForm({
+  groups,
+  onAdded,
+  prefill,
+}: {
+  groups: string[];
+  onAdded: () => void;
+  prefill?: RegisterPrefill;
+}) {
   const blank: NewTag = {
     key: '',
     name: '',
@@ -67,6 +76,15 @@ function AddRegisterForm({ groups, onAdded }: { groups: string[]; onAdded: () =>
   const [busy, setBusy] = useState(false);
   const [msg, setMsg] = useState<{ ok: boolean; text: string } | undefined>();
   const [read, setRead] = useState<ReadState | undefined>();
+  const formRef = useRef<HTMLFormElement>(null);
+  // Unit 12: "Add as register" from the discovery scan pre-fills the address and function.
+  useEffect(() => {
+    if (!prefill) return;
+    setT((x) => ({ ...x, address: prefill.address, fc: prefill.fc, key: x.key || `reg_${prefill.fc}_${prefill.address}` }));
+    setMsg(undefined);
+    setRead(undefined);
+    formRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+  }, [prefill]);
   const set = <K extends keyof NewTag>(k: K, v: NewTag[K]) => {
     setT((x) => ({ ...x, [k]: v }));
     setMsg(undefined);
@@ -99,11 +117,11 @@ function AddRegisterForm({ groups, onAdded }: { groups: string[]; onAdded: () =>
   };
 
   return (
-    <form className="card" onSubmit={submit}>
+    <form className="card" onSubmit={submit} ref={formRef}>
       <h2>Add register</h2>
       <p className="muted small">
         New registers are polled with the others once enabled. Use Test read first: an address the inverter does not
-        support makes the whole poll fail. Test reads open a second connection, which some single-client dataloggers refuse.
+        support makes the whole poll fail. Test reads are done by the collector over its own connection.
       </p>
       <div className="settings-fields">
         <label>
@@ -185,8 +203,11 @@ function AddRegisterForm({ groups, onAdded }: { groups: string[]; onAdded: () =>
   );
 }
 
-export default function RegisterCatalog() {
+export default function RegisterCatalog({ verifyStamp, prefill }: { verifyStamp?: number; prefill?: RegisterPrefill } = {}) {
   const tags = useAsync(() => settingsApi.tags(), []);
+  // Unit 12: last device verification result per tag (badge in the Status column).
+  const tests = useAsync(() => verifyApi.results(), [verifyStamp]);
+  const testById = useMemo(() => new Map((tests.data?.tags ?? []).map((x) => [x.id, x])), [tests.data]);
   const latest = useAsync(() => api.latest(), [], 10_000);
   const [filter, setFilter] = useState('');
   const [group, setGroup] = useState('');
@@ -389,7 +410,8 @@ export default function RegisterCatalog() {
                           </td>
                           <td>
                             {t.verified ? <span className="badge ok">verified</span> : !isVirtual && <span className="badge">unverified</span>}{' '}
-                            {t.user_modified && <span className="badge edited">edited</span>}
+                            {t.user_modified && <span className="badge edited">edited</span>}{' '}
+                            {testById.has(t.id) && <TestBadge t={testById.get(t.id)!} />}
                           </td>
                           <td className="num mono">
                             {v === undefined ? <span className="muted">—</span> : `${fmtNum(v)} ${t.unit}`}
@@ -448,7 +470,7 @@ export default function RegisterCatalog() {
         </div>
         {tags.data && grouped.length === 0 && <p className="muted">No tags match.</p>}
       </div>
-      <AddRegisterForm groups={groups} onAdded={() => tags.reload()} />
+      <AddRegisterForm groups={groups} onAdded={() => tags.reload()} prefill={prefill} />
     </>
   );
 }

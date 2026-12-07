@@ -1,5 +1,7 @@
+import { useState } from 'react';
 import RegisterCatalog from './SettingsCatalog';
 import { CollectorStatusCard, ConnectionForm } from './SettingsConnection';
+import DeviceVerification, { type RegisterPrefill } from './SettingsVerify';
 
 // Page-scoped styles (kept here rather than in the shared styles.css).
 const CSS = `
@@ -27,10 +29,21 @@ const CSS = `
 .settings-page .badge { display: inline-block; padding: 0.05rem 0.45rem; border-radius: 999px; font-size: 0.75rem; border: 1px solid var(--border); color: var(--muted); }
 .settings-page .badge.ok { color: var(--battery); border-color: var(--battery); }
 .settings-page .badge.edited { color: var(--accent); border-color: var(--accent); }
+.settings-page .badge.test-ok { color: var(--battery); border-color: var(--battery); }
+.settings-page .badge.test-fail { color: var(--danger); border-color: var(--danger); }
+.settings-page .badge.test-warn { color: var(--warn); border-color: var(--warn); }
+.settings-page .verify-result { white-space: normal; min-width: 14rem; }
+.settings-page .verify-result .error, .settings-page .verify-result .warn-text { display: block; }
+.settings-page .warn-text { color: var(--warn); }
+.settings-page .scan-form { margin-top: 1rem; border-top: 1px solid var(--border); padding-top: 0.75rem; }
+.settings-page .scan-form .toolbar label { display: flex; flex-direction: column; gap: 0.2rem; }
+.settings-page .scan-form input { width: 7rem; }
 @media (max-width: 1000px) { .settings-top { grid-template-columns: 1fr; } }
 `;
 
 export default function SettingsPage() {
+  const [prefill, setPrefill] = useState<RegisterPrefill | undefined>();
+  const [verifyStamp, setVerifyStamp] = useState(0);
   return (
     <div className="page settings-page">
       <style>{CSS}</style>
@@ -39,7 +52,11 @@ export default function SettingsPage() {
         <ConnectionForm />
         <CollectorStatusCard />
       </div>
-      <RegisterCatalog />
+      <DeviceVerification
+        onAddRegister={(p) => setPrefill({ ...p, nonce: Date.now() })}
+        onVerified={() => setVerifyStamp((n) => n + 1)}
+      />
+      <RegisterCatalog verifyStamp={verifyStamp} prefill={prefill} />
     </div>
   );
 }
