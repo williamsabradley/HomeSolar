@@ -10,6 +10,8 @@ pub struct AppState {
     pub pool: PgPool,
     pub cfg: Arc<Config>,
     pub key: Key,
+    /// Unit 8: shared broadcaster for `/api/live/ws` clients.
+    pub live: Arc<crate::routes::live::LiveHub>,
 }
 
 impl AppState {
@@ -26,6 +28,7 @@ impl AppState {
             pool,
             cfg: Arc::new(cfg),
             key,
+            live: Arc::default(),
         }
     }
 }

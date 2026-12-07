@@ -27,3 +27,4 @@ tokio-modbus.workspace = true
 tower = { version = "0.5", features = ["util"] }
 serde_json.workspace = true
 rand.workspace = true
+tokio-tungstenite = "0.29"

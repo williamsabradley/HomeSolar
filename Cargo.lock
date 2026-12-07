@@ -1632,6 +1632,7 @@ dependencies = [
  "time",
  "tokio",
  "tokio-modbus",
+ "tokio-tungstenite",
  "tower",
  "tower-http",
  "tracing",

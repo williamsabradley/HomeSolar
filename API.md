@@ -122,9 +122,14 @@ Tags can be given by id or by key.
 - Line charts request `points` ≈ chart pixel width; zooming (debounced 300 ms) refetches `/series` for the visible window and shows the tier/bucket badge. Bars of `counter` tags show `last − previous bucket's last`; `daily` tags show the end-of-day maximum per day (summed for weeks/months); other tags the mean (see `widgets/lib/energy.ts`). Bucketing uses the browser's time zone, which is assumed to match the server's `TZ`.
 - `widgets/Gallery.tsx` (default export) renders one of each widget with sample tags; it is not routed.
 
-**Unit 8: live** (`routes/live.rs`)
-- `GET /live/ws` is a websocket that pushes `Latest[]` every poll (diffed by ts).
-- The default "Overview" dashboard is seeded via `db/migrations/0108_*.sql`.
+**Unit 8: live** (`routes/live.rs`; UI `pages/LivePage.tsx` at `/`)
+- `GET /live/ws` is a WebSocket behind the login cookie (an unauthenticated upgrade gets 401). Server → client text frames (JSON):
+  - on connect: `{type:"snapshot", values: Latest[], status: CollectorStatus|null}` (all of `tag_latest`, incl. virtual tags);
+  - then `{type:"update", values: Latest[], status}` whenever `tag_latest` or `collector_status` changes: `values` holds only the rows whose `ts` or `value` changed (empty for a status-only change). A client that falls behind gets a fresh `snapshot`.
+  - keepalive: every 20 s a WS ping plus `{type:"ping"}` (browsers cannot see WS pings); a client silent for 60 s is dropped. A client may send `{"type":"ping"}` and gets `{type:"pong"}`.
+  - One shared broadcaster task (started by the first client, stopped when the last leaves) checks a change signature of `tag_latest` + the status row once a second, so the DB load does not grow with the number of clients.
+- The live page reconnects with exponential backoff (1 s … 30 s) and polls `/live/latest` + `/collector/status` every 5 s while the socket is down. Today's energy comes from `/energy/summary` (falling back to the `*_today` tags if it fails).
+- Migration `0108_overview_dashboard.sql` seeds the default dashboard `overview` ("Overview", position 0) unless that slug exists: stat tiles (pv_power, load_power, gen_today, load_today), sankey flow, inverter_temp gauge, 24 h line (pv_power, load_power, grid_export_power), 30 d daily bar (gen/load/import/export_today) and a key-values table.
 
 **Unit 9: trends and export** (`routes/trends.rs`)
 - `GET /trends`

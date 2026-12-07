@@ -1,0 +1,54 @@
+/* Live page (unit 8). Uses the theme variables from styles.css. */
+.live { display: flex; flex-direction: column; gap: 1rem; }
+.live h1 { margin: 0; }
+.live-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; }
+.live-pill { font-size: 0.8rem; padding: 0.15rem 0.6rem; border-radius: 999px; border: 1px solid var(--border); background: var(--panel-2); color: var(--muted); white-space: nowrap; }
+.live-pill.ok { color: var(--battery); border-color: var(--battery); }
+.live-pill.warn { color: var(--warn); border-color: var(--warn); }
+.live-collector { font-size: 0.9rem; display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.25rem; }
+.live-dot { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 50%; background: var(--muted); margin-right: 0.2rem; }
+.live-dot.ok { background: var(--battery); }
+.live-dot.warn { background: var(--warn); }
+.live-dot.bad { background: var(--danger); }
+.warn-text { color: var(--warn); }
+.live-chip { font-size: 0.7rem; padding: 0 0.4rem; margin-left: 0.4rem; border-radius: 999px; background: var(--panel-2); border: 1px solid var(--border); color: var(--muted); vertical-align: middle; }
+
+.live-top { display: grid; grid-template-columns: minmax(0, 3fr) minmax(0, 2fr); gap: 1rem; align-items: start; }
+.live-flow-card { padding: 0.5rem; }
+.live-flow { width: 100%; height: auto; display: block; max-height: 460px; }
+.live-flow text { font-family: inherit; }
+.live-flow-dash { stroke-dasharray: 8 8; animation: live-dash linear infinite; }
+@keyframes live-dash { from { stroke-dashoffset: 32; } to { stroke-dashoffset: 0; } }
+@media (prefers-reduced-motion: reduce) { .live-flow-dash { animation: none; } }
+
+.live-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.6rem; }
+.live-tile { background: var(--panel); border: 1px solid var(--border); border-top: 3px solid var(--border); border-radius: 10px; padding: 0.6rem 0.75rem; min-width: 0; }
+.live-tile-label { color: var(--muted); font-size: 0.8rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.live-tile-value { font-size: 1.45rem; font-weight: 700; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.live-tile-sub { font-size: 0.75rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+
+.live-panels { display: grid; grid-template-columns: repeat(auto-fit, minmax(300px, 1fr)); gap: 1rem; }
+.live-mini td.num, .live-mini th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.live-kv { display: flex; flex-wrap: wrap; gap: 0.4rem 1.2rem; margin-top: 0.75rem; color: var(--muted); font-size: 0.9rem; }
+.live-kv b { color: var(--text); font-weight: 600; font-variant-numeric: tabular-nums; }
+
+.live-chart { height: 340px; }
+
+.live-table-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 1rem; margin-bottom: 0.5rem; }
+.live-table-head h2 { margin: 0; }
+.live-table-head input { flex: 1; min-width: 160px; max-width: 320px; }
+.live-table-scroll { overflow-x: auto; }
+.live-table th { cursor: pointer; user-select: none; white-space: nowrap; }
+.live-table td.num, .live-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.live-table td.stale { color: var(--warn); }
+.live-table .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
+
+@media (max-width: 1000px) {
+  .live-top { grid-template-columns: 1fr; }
+}
+@media (max-width: 600px) {
+  .live-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .live-tile-value { font-size: 1.2rem; }
+  .live-chart { height: 280px; }
+  .live-table th:nth-child(3), .live-table td:nth-child(3) { display: none; }
+}
