@@ -12,6 +12,7 @@ import EventsPage from './pages/EventsPage';
 import StoragePage from './pages/StoragePage';
 import SettingsPage from './pages/SettingsPage';
 import VirtualTagsPage from './pages/VirtualTagsPage';
+import CostsPage from './pages/CostsPage';
 
 function Protected() {
   const { user, loading } = useAuth();
@@ -26,6 +27,7 @@ function Protected() {
         <Route path="/trends" element={<TrendsPage />} />
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/forecast" element={<ForecastPage />} />
+        <Route path="/costs" element={<CostsPage />} />
         <Route path="/events" element={<EventsPage />} />
         <Route path="/virtual" element={<VirtualTagsPage />} />
         <Route path="/storage" element={<StoragePage />} />
