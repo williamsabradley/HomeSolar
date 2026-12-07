@@ -27,8 +27,8 @@ Tags can be given by id or by key.
 - `GET /tags/:id`: `:id` is an id or a key. Unknown gives 404.
 - `PUT /tags/:id`: partial `{name,grp,unit,scale,enabled,kind,description,address,fc,dtype,user_modified}`.
   Validation (400): kind in gauge|counter|daily|state, dtype in u16|i16|u32|i32, fc in 3|4,
-  address 0..65535 (it must fit the dtype's words), scale finite and non-zero, name/grp non-empty.
-  address/fc/dtype are rejected for virtual tags. `{"user_modified": false}` hands the row back to registers.yaml on the next start.
+  address 0..65499 (address + words ≤ 65500, which leaves headroom for the collector's block planner), scale finite and non-zero, name/grp non-empty.
+  address/fc/dtype are rejected for virtual tags. `user_modified` may be set explicitly; `false` hands the row back to registers.yaml on the next start.
 - `POST /tags`: `{key,name,address,dtype, grp?="custom", fc?=4, scale?=1, unit?, kind?="gauge", enabled?=true, description?}`
   creates a modbus tag (verified=false, user_modified=true). The key is 1-64 chars of `[a-z0-9_]` and must not
   start with a digit. A duplicate key gives 400.
@@ -40,6 +40,7 @@ Tags can be given by id or by key.
   `{fc,address,count,words:[u16],raw?,value?,ms}`, where `raw` is the decoded value and `value` is raw×scale.
   It tries the read even when simulator=true, provided a host is set. With no host, or when the inverter is
   unreachable, times out or returns a Modbus exception, it gives 400 with a clear message.
+  An unknown tag gives 404. Single-client gateways (some ShineLAN/WiFi dataloggers) may refuse this second connection or briefly drop the collector's.
 - `PUT /settings/modbus` validates: host is a hostname/IP (it may be empty only when simulator=true),
   port 1..65535, unit_id 1..247, poll_interval_s 1..3600. A bad shape gives 400.
 

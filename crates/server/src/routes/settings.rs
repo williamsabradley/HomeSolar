@@ -30,6 +30,14 @@ pub fn valid_host(host: &str) -> bool {
     if host.parse::<std::net::IpAddr>().is_ok() {
         return true;
     }
+    let host = host.strip_suffix('.').unwrap_or(host);
+    // Dotted all-numeric strings that failed IP parsing (e.g. 192.168.1.300) are typos, not names.
+    if host
+        .split('.')
+        .all(|l| l.chars().all(|c| c.is_ascii_digit()))
+    {
+        return false;
+    }
     !host.is_empty()
         && host.len() <= 253
         && host.split('.').all(|l| {
@@ -48,7 +56,10 @@ pub fn validate_modbus(s: &mut ModbusSettings) -> AppResult<()> {
             return Err(bad("host is required when the simulator is off"));
         }
     } else if !valid_host(&s.host) {
-        return Err(bad(format!("host {:?} is not a valid hostname or IP", s.host)));
+        return Err(bad(format!(
+            "host {:?} is not a valid hostname or IP",
+            s.host
+        )));
     }
     if s.port == 0 {
         return Err(bad("port must be 1..65535"));
@@ -120,10 +131,7 @@ async fn plan(st: &AppState, r: TestRead) -> AppResult<Plan> {
             Value::String(s) => s.clone(),
             _ => return Err(bad("tag_id must be a number or key")),
         };
-        let tag = super::util::resolve_tags(&st.pool, &id)
-            .await?
-            .pop()
-            .ok_or(AppError::NotFound)?;
+        let tag = super::tags::fetch(&st.pool, &id).await?.tag;
         if tag.is_virtual() {
             return Err(bad("virtual tags have no register to read"));
         }
@@ -207,7 +215,8 @@ async fn test_read(
     }))
 }
 
-/// Short-lived connection: connect, read one block, drop.
+/// Short-lived connection: connect, read one block, drop. Note: single-client gateways (some
+/// ShineLAN/WiFi dataloggers) may refuse this or briefly drop the collector's session.
 async fn read_words(ms: &ModbusSettings, p: &Plan) -> AppResult<Vec<u16>> {
     let target = format!("{}:{}", ms.host, ms.port);
     let addr = tokio::net::lookup_host((ms.host.as_str(), ms.port))
@@ -224,7 +233,11 @@ async fn read_words(ms: &ModbusSettings, p: &Plan) -> AppResult<Vec<u16>> {
     };
     let what = format!("fc{} {}+{}", p.fc, p.address, p.count);
     res.map_err(|e| bad(format!("read {what} from {target} failed: {e}")))?
-        .map_err(|e| bad(format!("inverter returned Modbus exception {e:?} for {what}")))
+        .map_err(|e| {
+            bad(format!(
+                "inverter returned Modbus exception {e:?} for {what}"
+            ))
+        })
 }
 
 pub fn router() -> Router<AppState> {
@@ -248,5 +261,8 @@ mod tests {
         assert!(!valid_host("bad host"));
         assert!(!valid_host("-x.com"));
         assert!(!valid_host("a..b"));
+        assert!(!valid_host("192.168.1.300"));
+        assert!(!valid_host("1.2.3"));
+        assert!(valid_host("inverter.lan."));
     }
 }

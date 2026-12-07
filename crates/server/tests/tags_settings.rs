@@ -36,6 +36,7 @@ async fn tag_crud_and_validation() {
         json!({"fc": 2}),
         json!({"address": -1}),
         json!({"address": 70000}),
+        json!({"address": 65535}),
         json!({"scale": 0}),
         json!({"name": "  "}),
         json!({"scale": "x"}),
@@ -120,7 +121,8 @@ async fn settings_validation_and_test_read() {
     let Some(t) = support::setup().await else {
         return;
     };
-    let ok = json!({"host": "", "port": 502, "unit_id": 1, "poll_interval_s": 5.0, "simulator": true});
+    let ok =
+        json!({"host": "", "port": 502, "unit_id": 1, "poll_interval_s": 5.0, "simulator": true});
     let (s, b) = t
         .call("PUT", "/api/settings/modbus", Some(ok.clone()))
         .await;
@@ -146,10 +148,24 @@ async fn settings_validation_and_test_read() {
 
     // no host configured -> clean 400
     let (s, b) = t
-        .call("POST", "/api/modbus/test-read", Some(json!({"tag_id": "pv_power"})))
+        .call(
+            "POST",
+            "/api/modbus/test-read",
+            Some(json!({"tag_id": "pv_power"})),
+        )
         .await;
     assert_eq!(s, 400, "{b}");
     assert!(b["error"].as_str().unwrap().contains("host"));
+    assert_eq!(
+        t.call(
+            "POST",
+            "/api/modbus/test-read",
+            Some(json!({"tag_id": "nope"}))
+        )
+        .await
+        .0,
+        404
+    );
     // bad request shapes
     for bad in [
         json!({}),
@@ -228,7 +244,11 @@ async fn test_read_against_fake_inverter() {
 
     // pv_power: u32 at address 1, scale 0.1 -> words [1, 2] -> 65538 * 0.1
     let (s, b) = t
-        .call("POST", "/api/modbus/test-read", Some(json!({"tag_id": "pv_power"})))
+        .call(
+            "POST",
+            "/api/modbus/test-read",
+            Some(json!({"tag_id": "pv_power"})),
+        )
         .await;
     assert_eq!(s, 200, "{b}");
     assert_eq!(b["words"], json!([1, 2]));

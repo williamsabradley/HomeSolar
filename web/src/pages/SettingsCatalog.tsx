@@ -103,7 +103,7 @@ function AddRegisterForm({ groups, onAdded }: { groups: string[]; onAdded: () =>
       <h2>Add register</h2>
       <p className="muted small">
         New registers are polled with the others once enabled. Use Test read first: an address the inverter does not
-        support makes the whole poll fail.
+        support makes the whole poll fail. Test reads open a second connection, which some single-client dataloggers refuse.
       </p>
       <div className="settings-fields">
         <label>
@@ -125,7 +125,7 @@ function AddRegisterForm({ groups, onAdded }: { groups: string[]; onAdded: () =>
         </label>
         <label>
           Address
-          <input type="number" min={0} max={65535} value={t.address} onChange={(e) => set('address', Number(e.target.value))} />
+          <input type="number" min={0} max={65499} value={t.address} onChange={(e) => set('address', Number(e.target.value))} />
         </label>
         <label>
           Function

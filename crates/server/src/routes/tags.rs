@@ -71,9 +71,16 @@ fn validate_fc(fc: i64) -> AppResult<i16> {
     }
 }
 
+/// Highest register (exclusive end) a tag may reach. Leaves headroom below 65535 so the collector's
+/// u16 block-planning arithmetic (start + count + gap) cannot overflow.
+pub const MAX_REGISTER_END: i64 = 65_500;
+
 fn validate_address(address: i64, dtype: DType) -> AppResult<i32> {
-    if address < 0 || address + dtype.words() as i64 > 65536 {
-        return Err(bad("address must be 0..65535 (and fit the dtype's words)"));
+    if address < 0 || address + dtype.words() as i64 > MAX_REGISTER_END {
+        return Err(bad(format!(
+            "address must be 0..{} for this dtype",
+            MAX_REGISTER_END - dtype.words() as i64
+        )));
     }
     Ok(address as i32)
 }
@@ -96,12 +103,22 @@ fn validate_text(field: &str, v: &str, required: bool, max: usize) -> AppResult<
     Ok(())
 }
 
-async fn fetch(st: &AppState, id: &str) -> AppResult<TagOut> {
-    let sql = format!("SELECT {TAG_COLUMNS}, user_modified FROM tags WHERE id = $1 OR key = $2");
+/// Look a tag up by id or key (404 if missing).
+pub async fn fetch<'e, E: sqlx::PgExecutor<'e>>(ex: E, id: &str) -> AppResult<TagOut> {
+    fetch_sql(ex, id, "").await
+}
+
+async fn fetch_sql<'e, E: sqlx::PgExecutor<'e>>(
+    ex: E,
+    id: &str,
+    suffix: &str,
+) -> AppResult<TagOut> {
+    let sql =
+        format!("SELECT {TAG_COLUMNS}, user_modified FROM tags WHERE id = $1 OR key = $2 {suffix}");
     sqlx::query_as(&sql)
         .bind(id.parse::<i32>().ok())
         .bind(id)
-        .fetch_optional(&st.pool)
+        .fetch_optional(ex)
         .await?
         .ok_or(AppError::NotFound)
 }
@@ -116,7 +133,7 @@ async fn list(State(st): State<AppState>) -> AppResult<Json<Vec<TagOut>>> {
 }
 
 async fn get_one(State(st): State<AppState>, Path(id): Path<String>) -> AppResult<Json<TagOut>> {
-    Ok(Json(fetch(&st, &id).await?))
+    Ok(Json(fetch(&st.pool, &id).await?))
 }
 
 /// Partial update. `user_modified: false` hands the row back to registers.yaml on next start.
@@ -141,7 +158,9 @@ async fn update(
     Json(body): Json<Value>,
 ) -> AppResult<Json<TagOut>> {
     let p: TagPatch = parse_body(body)?;
-    let cur = fetch(&st, &id).await?;
+    // Lock the row so concurrent patches don't overwrite each other with stale fields.
+    let mut tx = st.pool.begin().await?;
+    let cur = fetch_sql(&mut *tx, &id, "FOR UPDATE").await?;
     let mut t = cur.tag.clone();
     if t.is_virtual() && (p.address.is_some() || p.fc.is_some() || p.dtype.is_some()) {
         return Err(bad(
@@ -195,10 +214,7 @@ async fn update(
     if let Some(e) = p.enabled {
         t.enabled = e;
     }
-    let user_modified = match p.user_modified {
-        Some(false) => false,
-        _ => cur.user_modified || changed,
-    };
+    let user_modified = p.user_modified.unwrap_or(cur.user_modified || changed);
 
     let out: TagOut = sqlx::query_as(&format!(
         "UPDATE tags SET name=$2, grp=$3, unit=$4, scale=$5, enabled=$6, kind=$7, description=$8,
@@ -217,8 +233,9 @@ async fn update(
     .bind(t.fc)
     .bind(&t.dtype)
     .bind(user_modified)
-    .fetch_one(&st.pool)
+    .fetch_one(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(out))
 }
 
@@ -319,7 +336,7 @@ async fn remove(
     Path(id): Path<String>,
     Query(q): Query<DeleteQuery>,
 ) -> AppResult<Json<Value>> {
-    let cur = fetch(&st, &id).await?;
+    let cur = fetch(&st.pool, &id).await?;
     if cur.tag.is_virtual() {
         return Err(bad("virtual tags are deleted via /api/virtuals"));
     }
@@ -363,8 +380,9 @@ mod tests {
 
     #[test]
     fn address_bounds() {
-        assert!(validate_address(65535, DType::U16).is_ok());
-        assert!(validate_address(65535, DType::U32).is_err());
+        assert!(validate_address(65498, DType::U32).is_ok());
+        assert!(validate_address(65499, DType::U32).is_err());
+        assert!(validate_address(65535, DType::U16).is_err());
         assert!(validate_address(-1, DType::U16).is_err());
     }
 }
