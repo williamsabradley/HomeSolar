@@ -34,10 +34,17 @@
 .hs-text ul { margin: 0 0 0.5rem; padding-left: 1.2rem; }
 .hs-text code { background: var(--panel-2); padding: 0 0.25rem; border-radius: 4px; }
 
-.hs-editor { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0.6rem 0.8rem; align-items: end; }
+.hs-editor { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(170px, 100%), 1fr)); gap: 0.6rem 0.8rem; align-items: end; }
 .hs-editor label.check { flex-direction: row; align-items: center; gap: 0.4rem; }
 .hs-editor .wide { grid-column: 1 / -1; }
 .hs-editor input[type='color'] { padding: 0.1rem; height: 2rem; width: 100%; }
 
-.hs-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1rem; }
+.hs-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(420px, 100%), 1fr)); gap: 1rem; }
 .hs-gallery > div { height: 300px; }
+
+/* Phones: overlay pills stay compact (the global 40 px tap-target rule would crowd the chart). */
+@media (max-width: 800px), (pointer: coarse) {
+  .hs-overlay button { min-height: 28px; padding: 0.1rem 0.6rem; font-size: 0.78rem; }
+  .hs-frame-actions button { min-height: 34px; min-width: 34px; }
+  .hs-editor input[type='color'] { height: 40px; }
+}

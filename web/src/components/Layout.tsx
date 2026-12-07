@@ -24,6 +24,17 @@ export default function Layout({ children }: { children: ReactNode }) {
   const [menuOpen, setMenuOpen] = useState(false);
   const { pathname } = useLocation();
   useEffect(() => setMenuOpen(false), [pathname]);
+  // The open phone menu is a full-screen sheet: freeze the page behind it; Escape closes it.
+  useEffect(() => {
+    if (!menuOpen) return;
+    document.body.classList.add('menu-open');
+    const onKey = (e: KeyboardEvent) => e.key === 'Escape' && setMenuOpen(false);
+    window.addEventListener('keydown', onKey);
+    return () => {
+      document.body.classList.remove('menu-open');
+      window.removeEventListener('keydown', onKey);
+    };
+  }, [menuOpen]);
   const doLogout = async () => {
     await logout();
     // Full reload so no cached page state survives the session.

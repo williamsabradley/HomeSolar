@@ -1,4 +1,5 @@
 :root {
+  --topbar-h: 52px;
   --bg: #0f1419;
   --panel: #171e26;
   --panel-2: #1f2832;
@@ -17,7 +18,8 @@
   font-size: 14px;
 }
 * { box-sizing: border-box; }
-body { margin: 0; background: var(--bg); color: var(--text); }
+html { -webkit-text-size-adjust: 100%; text-size-adjust: 100%; }
+body { margin: 0; background: var(--bg); color: var(--text); -webkit-tap-highlight-color: transparent; }
 a { color: var(--grid); }
 h1 { font-size: 1.4rem; margin: 0 0 1rem; }
 h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
@@ -25,7 +27,7 @@ h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
 .error { color: var(--danger); }
 .center { display: grid; place-items: center; min-height: 50vh; }
 
-.app { display: grid; grid-template-columns: 210px 1fr; min-height: 100vh; }
+.app { display: grid; grid-template-columns: 210px minmax(0, 1fr); min-height: 100vh; }
 .sidebar { background: var(--panel); border-right: 1px solid var(--border); display: flex; flex-direction: column; padding: 1rem 0.5rem; position: sticky; top: 0; height: 100vh; overflow-y: auto; }
 .brand { font-weight: 700; font-size: 1.15rem; color: var(--accent); padding: 0 0.75rem 1rem; }
 .sidebar nav { display: flex; flex-direction: column; gap: 2px; flex: 1; }
@@ -36,13 +38,17 @@ h2 { font-size: 1.1rem; margin: 0 0 0.75rem; }
 .nav-section { color: var(--muted); font-size: 0.75rem; text-transform: uppercase; letter-spacing: 0.05em; padding: 1rem 0.75rem 0.25rem; }
 .sidebar-foot { display: flex; justify-content: space-between; align-items: center; padding: 0.75rem; border-top: 1px solid var(--border); }
 .content { padding: 1.25rem 1.5rem; min-width: 0; }
-.page { max-width: 1600px; }
+.page { max-width: 1600px; min-width: 0; }
 
-.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; }
+.card { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 1rem; min-width: 0; }
 .grid-cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 1rem; }
 .toolbar { display: flex; flex-wrap: wrap; gap: 0.5rem; align-items: center; margin-bottom: 1rem; }
 
 input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.45rem 0.6rem; font: inherit; }
+/* Form controls never outgrow their container (a long <option> would otherwise widen the page). */
+input, select, textarea { max-width: 100%; }
+label { max-width: 100%; min-width: 0; }
+label > select { min-width: 0; }
 input:focus, select:focus, textarea:focus { outline: 1px solid var(--accent); }
 label { display: flex; flex-direction: column; gap: 0.3rem; color: var(--muted); font-size: 0.9rem; }
 button { background: var(--panel-2); color: var(--text); border: 1px solid var(--border); border-radius: 6px; padding: 0.45rem 0.9rem; font: inherit; cursor: pointer; }
@@ -63,13 +69,98 @@ th { color: var(--muted); font-weight: 500; }
 button.logout { color: var(--grid); }
 .topbar { display: none; }
 
+/* Wide tables scroll inside their own box instead of widening the page. */
+.table-scroll { overflow-x: auto; -webkit-overflow-scrolling: touch; max-width: 100%; }
+.table-scroll > table { min-width: 100%; }
+table.nowrap th, table.nowrap td { white-space: nowrap; }
+/* First column stays put while a wide table scrolls sideways. */
+table.sticky-first th:first-child, table.sticky-first td:first-child { position: sticky; left: 0; z-index: 1; background: var(--panel); }
+/* Page layout helpers: a 2:1 split and auto-fitting columns, both collapsing to one column on phones. */
+.split-2-1 { display: grid; grid-template-columns: minmax(0, 2fr) minmax(260px, 1fr); gap: 1rem; }
+.auto-cols { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 1rem; }
+/* Small stat tiles: as many as fit, two per row on phones. */
+.stat-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(180px, 1fr)); gap: 0.75rem; }
+.stat-value { font-size: 1.5rem; font-weight: 600; margin: 0.2rem 0; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
+/* Energy page summary cards (today / week / month / year). */
+.energy-tile { display: flex; flex-direction: column; gap: 0.3rem; }
+.energy-tile-value { font-size: 1.6rem; font-weight: 700; font-variant-numeric: tabular-nums; }
+.energy-tile-line { display: flex; justify-content: space-between; gap: 0.5rem; }
+.energy-tile-line > span:last-child { font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (max-width: 600px) {
+  .grid-cards.energy-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+  .energy-tile { padding: 0.6rem 0.7rem; gap: 0.15rem; font-size: 0.85rem; }
+  .energy-tile-value { font-size: 1.2rem; }
+  .energy-tile-line { gap: 0.25rem; }
+  .energy-tile-line .hs-swatch { display: none; }
+}
+/* Segmented button groups (period pickers etc.): one row that scrolls sideways when too narrow. */
+.seg { display: flex; gap: 2px; overflow-x: auto; max-width: 100%; scrollbar-width: none; }
+.seg::-webkit-scrollbar { display: none; }
+.seg > button { flex: 0 0 auto; white-space: nowrap; }
+
 @media (max-width: 800px) {
-  .app { grid-template-columns: 1fr; }
-  .topbar { display: flex; align-items: center; gap: 0.75rem; position: sticky; top: 0; z-index: 20; background: var(--panel); border-bottom: 1px solid var(--border); padding: 0.5rem 0.75rem; }
+  .app { grid-template-columns: minmax(0, 1fr); }
+  .topbar {
+    display: flex; align-items: center; gap: 0.75rem; position: sticky; top: 0; z-index: 30; background: var(--panel); border-bottom: 1px solid var(--border);
+    height: calc(var(--topbar-h) + env(safe-area-inset-top));
+    padding: env(safe-area-inset-top) calc(0.75rem + env(safe-area-inset-right)) 0 calc(0.75rem + env(safe-area-inset-left));
+  }
   .topbar .brand { padding: 0; flex: 1; }
-  .menu-toggle { font-size: 1.2rem; padding: 0.3rem 0.7rem; }
-  .sidebar { display: none; position: static; height: auto; padding-top: 0.5rem; border-right: none; border-bottom: 1px solid var(--border); }
+  .menu-toggle { font-size: 1.2rem; min-width: 44px; padding: 0.3rem 0.7rem; }
+  /* The open menu is a full-screen sheet under the top bar, independent of the page's scroll position. */
+  .sidebar {
+    display: none; position: fixed; top: calc(var(--topbar-h) + env(safe-area-inset-top)); left: 0; right: 0; bottom: 0; height: auto; z-index: 29;
+    overflow-y: auto; overscroll-behavior: contain; border-right: none;
+    padding: 0.5rem calc(0.5rem + env(safe-area-inset-right)) calc(0.5rem + env(safe-area-inset-bottom)) calc(0.5rem + env(safe-area-inset-left));
+  }
   .sidebar.open { display: flex; }
   .sidebar .brand { display: none; }
-  .content { padding: 1rem 0.75rem; }
+  .sidebar nav a { padding: 0.7rem 0.9rem; font-size: 1rem; }
+  .sidebar nav a.sub { padding-left: 1.6rem; font-size: 0.95rem; }
+  body.menu-open { overflow: hidden; }
+  .content {
+    padding: 1rem calc(0.75rem + env(safe-area-inset-right)) calc(1.5rem + env(safe-area-inset-bottom)) calc(0.75rem + env(safe-area-inset-left));
+  }
+  h1 { font-size: 1.3rem; }
+  .card { padding: 0.85rem; }
+  .grid-cards { grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 0.75rem; }
+  .split-2-1 { grid-template-columns: minmax(0, 1fr); }
+}
+/* Tables marked .stack-table turn into one card per row on phones; cells show their data-label. */
+@media (max-width: 640px) {
+  table.stack-table, table.stack-table tbody, table.stack-table tr, table.stack-table td { display: block; width: 100%; }
+  table.stack-table thead { display: none; }
+  table.stack-table tr { border: 1px solid var(--border); border-radius: 8px; padding: 0.4rem 0.7rem; margin-bottom: 0.6rem; background: var(--panel); }
+  table.stack-table td { border: none; padding: 0.25rem 0; text-align: left; overflow-wrap: anywhere; }
+  table.stack-table td[data-label] { display: flex; gap: 0.75rem; justify-content: space-between; align-items: baseline; }
+  table.stack-table td[data-label]::before { content: attr(data-label); color: var(--muted); font-size: 0.85rem; flex: 0 0 auto; }
+  table.stack-table td[data-label] > :not(input):not(select) { text-align: right; min-width: 0; }
+  table.stack-table td.stack-head { font-weight: 600; font-size: 1rem; }
+  table.stack-table td.stack-full { display: block; }
+  table.stack-table td.stack-full::before { display: block; margin-bottom: 0.15rem; }
+  table.stack-table td.stack-full > * { text-align: left; }
+  table.tariff-table td[data-label] > input { flex: 0 1 11rem; }
+  table.tariff-table td[data-label] > input.tariff-time { flex: 0 1 6rem; }
+  table.tariff-table .tariff-days { white-space: normal; display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 0.2rem 0; }
+  table.tariff-table td.tariff-actions { display: flex; justify-content: flex-end; gap: 0.5rem; padding-top: 0.4rem; }
+}
+.tariff-time { width: 70px; }
+@media (max-width: 600px) {
+  .stat-tiles { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 0.6rem; }
+  .stat-tiles > .card { padding: 0.6rem 0.7rem; }
+  .stat-tiles .stat-value { font-size: 1.2rem; }
+}
+
+/* Touch screens: comfortable tap targets, and 16 px form text so iOS Safari doesn't zoom on focus. */
+@media (max-width: 800px), (pointer: coarse) {
+  input:not([type='checkbox']):not([type='radio']):not([type='range']):not([type='color']), select, textarea { font-size: 16px; min-height: 40px; }
+  button:not(.link) { min-height: 40px; }
+  input[type='checkbox'], input[type='radio'] { width: 1.15rem; height: 1.15rem; }
+  .toolbar { gap: 0.5rem; }
+  .toolbar label { flex-wrap: wrap; }
+}
+@media (max-width: 480px) {
+  .toolbar > select, .toolbar > input:not([type='checkbox']) { flex: 1 1 auto; min-width: 0; }
+  .login-card { width: min(320px, 100%); }
+  .login { padding: 1rem; }
 }
