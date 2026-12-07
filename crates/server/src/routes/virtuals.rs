@@ -102,10 +102,19 @@ pub struct TagRef {
     pub enabled: bool,
 }
 
-async fn all_refs(pool: &PgPool) -> sqlx::Result<Vec<TagRef>> {
+async fn all_refs<'e, E: sqlx::PgExecutor<'e>>(ex: E) -> sqlx::Result<Vec<TagRef>> {
     sqlx::query_as("SELECT id, key, source, expression, enabled FROM tags")
-        .fetch_all(pool)
+        .fetch_all(ex)
         .await
+}
+
+/// Serialize virtual-tag definition changes so two concurrent edits cannot together form a
+/// reference cycle that each check alone would miss.
+async fn lock_definitions(tx: &mut sqlx::PgConnection) -> sqlx::Result<()> {
+    sqlx::query("SELECT pg_advisory_xact_lock(1100011)")
+        .execute(tx)
+        .await
+        .map(|_| ())
 }
 
 /// Parse `src` as the expression of the virtual tag `self_key` (None for a preview) and check
@@ -244,7 +253,10 @@ struct NewVirtual {
     description: String,
 }
 
-async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> AppResult<Json<VirtualOut>> {
+async fn create(
+    State(st): State<AppState>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<VirtualOut>> {
     let n: NewVirtual = parse_body(body)?;
     let key = n.key.trim();
     validate_key(key)?;
@@ -263,7 +275,9 @@ async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> AppResul
     check_text("grp", grp, true, 40)?;
     check_text("description", description, false, 1000)?;
     check_kind(kind)?;
-    let tags = all_refs(&st.pool).await?;
+    let mut tx = st.pool.begin().await?;
+    lock_definitions(&mut tx).await?;
+    let tags = all_refs(&mut *tx).await?;
     if tags.iter().any(|t| t.key == key) {
         return Err(bad(format!("a tag with key {key:?} already exists")));
     }
@@ -284,9 +298,10 @@ async fn create(State(st): State<AppState>, Json(body): Json<Value>) -> AppResul
     .bind(n.enabled.unwrap_or(true))
     .bind(description)
     .bind(expression)
-    .fetch_optional(&st.pool)
+    .fetch_optional(&mut *tx)
     .await?;
     let id = id.ok_or_else(|| bad(format!("a tag with key {key:?} already exists")))?;
+    tx.commit().await?;
     Ok(Json(fetch(&st.pool, &id.to_string()).await?))
 }
 
@@ -336,9 +351,11 @@ async fn update(
     }
     // The expression is only re-checked when it is given, so a tag whose input was deleted can
     // still be renamed or disabled.
+    let mut tx = st.pool.begin().await?;
+    lock_definitions(&mut tx).await?;
     if let Some(e) = p.expression {
         let e = e.trim().to_string();
-        let tags = all_refs(&st.pool).await?;
+        let tags = all_refs(&mut *tx).await?;
         check_expression(&e, Some(&t.key), &tags).map_err(problem_to_error)?;
         t.expression = Some(e);
     }
@@ -355,14 +372,23 @@ async fn update(
     .bind(&t.description)
     .bind(t.enabled)
     .bind(&t.expression)
-    .execute(&st.pool)
+    .execute(&mut *tx)
     .await?;
+    tx.commit().await?;
     Ok(Json(fetch(&st.pool, &t.id.to_string()).await?))
 }
 
 async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> AppResult<Json<Value>> {
     let t = fetch(&st.pool, &id).await?.tag;
-    let users: Vec<String> = all_refs(&st.pool)
+    if is_running(t.id) {
+        return Err(bad(format!(
+            "a backfill of {} is running; wait for it to finish",
+            t.key
+        )));
+    }
+    let mut tx = st.pool.begin().await?;
+    lock_definitions(&mut tx).await?;
+    let users: Vec<String> = all_refs(&mut *tx)
         .await?
         .into_iter()
         .filter(|o| o.source == "virtual" && o.id != t.id)
@@ -384,12 +410,13 @@ async fn remove(State(st): State<AppState>, Path(id): Path<String>) -> AppResult
     // Samples have no FK and are kept until rollover; tag_latest cascades.
     sqlx::query("DELETE FROM tags WHERE id = $1 AND source = 'virtual'")
         .bind(t.id)
-        .execute(&st.pool)
+        .execute(&mut *tx)
         .await?;
     sqlx::query("DELETE FROM settings WHERE key = $1")
         .bind(progress_key(t.id))
-        .execute(&st.pool)
+        .execute(&mut *tx)
         .await?;
+    tx.commit().await?;
     Ok(Json(json!({ "ok": true, "id": t.id, "key": t.key })))
 }
 
@@ -446,9 +473,10 @@ async fn validate(State(st): State<AppState>, Json(body): Json<Value>) -> AppRes
     .collect();
     let (value, note) = match expr.eval(&|k| latest.get(k).copied()) {
         Ok(v) => (Some(v), None),
-        Err(common::expr::EvalError::Stateful(_)) => {
-            (None, Some("stateful functions are n/a in preview".to_string()))
-        }
+        Err(common::expr::EvalError::Stateful(_)) => (
+            None,
+            Some("stateful functions are n/a in preview".to_string()),
+        ),
         Err(e) => (None, Some(e.to_string())),
     };
     Ok(Json(json!({
@@ -470,6 +498,32 @@ fn progress_key(id: i32) -> String {
 
 /// Tags with a backfill running in this process.
 static RUNNING: LazyLock<Mutex<HashSet<i32>>> = LazyLock::new(|| Mutex::new(HashSet::new()));
+
+/// Holds a tag's place in [`RUNNING`]; released on drop, even if the backfill task panics.
+struct RunningGuard(i32);
+
+impl RunningGuard {
+    fn acquire(id: i32) -> Option<Self> {
+        let mut r = RUNNING.lock().unwrap_or_else(|e| e.into_inner());
+        r.insert(id).then_some(RunningGuard(id))
+    }
+}
+
+impl Drop for RunningGuard {
+    fn drop(&mut self) {
+        RUNNING
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .remove(&self.0);
+    }
+}
+
+fn is_running(id: i32) -> bool {
+    RUNNING
+        .lock()
+        .unwrap_or_else(|e| e.into_inner())
+        .contains(&id)
+}
 
 #[derive(Debug, Deserialize)]
 struct BackfillReq {
@@ -503,6 +557,12 @@ async fn start_backfill(
         None => now,
     }
     .min(now);
+    // Stop before the newest committed poll: a poll in flight (ts after it) must not race the
+    // delete/insert of the last window. That poll's own virtual values are already live.
+    let last_poll: Option<DateTime<Utc>> = sqlx::query_scalar("SELECT max(ts) FROM tag_latest")
+        .fetch_one(&st.pool)
+        .await?;
+    let to = last_poll.map_or(to, |lp| to.min(lp));
     if from >= to {
         return Err(bad("from must be before to (and in the past)"));
     }
@@ -510,26 +570,26 @@ async fn start_backfill(
     let (expr, _) = check_expression(t.expression.as_deref().unwrap_or(""), Some(&t.key), &tags)
         .map_err(problem_to_error)?;
     if expr.refs().is_empty() {
-        return Err(bad("the expression references no tags, so there is no history to compute from"));
+        return Err(bad(
+            "the expression references no tags, so there is no history to compute from",
+        ));
     }
     let ids: HashMap<String, i32> = tags
         .iter()
         .filter(|x| expr.refs().contains(&x.key))
         .map(|x| (x.key.clone(), x.id))
         .collect();
-    if !RUNNING.lock().unwrap().insert(t.id) {
+    let Some(guard) = RunningGuard::acquire(t.id) else {
         return Err(bad("a backfill is already running for this tag"));
-    }
+    };
     let started = json!({
         "state": "running", "from": from, "to": to, "progress": 0.0, "written": 0,
         "started_at": now,
     });
-    if let Err(e) = common::settings::set(&st.pool, &progress_key(t.id), &started).await {
-        RUNNING.lock().unwrap().remove(&t.id);
-        return Err(e.into());
-    }
+    common::settings::set(&st.pool, &progress_key(t.id), &started).await?;
     let pool = st.pool.clone();
     tokio::spawn(async move {
+        let _guard = guard;
         let res = run_backfill(&pool, &t, &expr, &ids, from, to).await;
         let status = match &res {
             Ok(n) => {
@@ -552,7 +612,6 @@ async fn start_backfill(
         if let Err(e) = common::settings::set(&pool, &progress_key(t.id), &status).await {
             tracing::warn!("writing backfill status failed: {e:#}");
         }
-        RUNNING.lock().unwrap().remove(&t.id);
     });
     Ok(Json(json!({ "started": true, "from": from, "to": to })))
 }
@@ -583,6 +642,7 @@ async fn run_backfill(
     }
     let total = (to - from).num_milliseconds().max(1) as f64;
     let mut written: u64 = 0;
+    let mut last_value: Option<f64> = None;
     let mut w_start = from;
     while w_start < to {
         let w_end = (w_start + Duration::hours(WINDOW_HOURS)).min(to);
@@ -616,6 +676,9 @@ async fn run_backfill(
         }
         tx.commit().await?;
         written += ts_out.len() as u64;
+        if let Some(v) = val_out.last() {
+            last_value = Some(*v);
+        }
         w_start = w_end;
         let progress = ((w_start - from).num_milliseconds() as f64 / total).min(0.99);
         common::settings::set(
@@ -625,6 +688,29 @@ async fn run_backfill(
                     "written": written, "phase": "computing"}),
         )
         .await?;
+    }
+    if let (true, Some(last)) = (expr.is_pure_integral(), last_value) {
+        // A total that continues after the range (live data) must stay continuous: shift the
+        // recomputed range so it ends where the stored series goes on. Any step then sits at
+        // `from` instead of at the live edge.
+        let after: Option<f64> = sqlx::query_scalar(
+            "SELECT value FROM samples WHERE tag_id = $1 AND ts >= $2 ORDER BY ts LIMIT 1",
+        )
+        .bind(t.id)
+        .bind(to)
+        .fetch_optional(pool)
+        .await?;
+        if let Some(after) = after {
+            sqlx::query(
+                "UPDATE samples SET value = value + $4 WHERE tag_id = $1 AND ts >= $2 AND ts < $3",
+            )
+            .bind(t.id)
+            .bind(from)
+            .bind(to)
+            .bind(after - last)
+            .execute(pool)
+            .await?;
+        }
     }
     common::settings::set(
         pool,
@@ -743,7 +829,7 @@ async fn backfill_status(
     let v: Option<Value> = common::settings::get(&st.pool, &progress_key(t.id)).await?;
     let mut v = v.unwrap_or_else(|| json!({ "state": "idle" }));
     // A "running" record left behind by a restarted server.
-    if v["state"] == "running" && !RUNNING.lock().unwrap().contains(&t.id) {
+    if v["state"] == "running" && !is_running(t.id) {
         v["state"] = json!("interrupted");
     }
     Ok(Json(v))
@@ -760,7 +846,10 @@ pub fn router() -> Router<AppState> {
         )
 }
 
-async fn get_one(State(st): State<AppState>, Path(id): Path<String>) -> AppResult<Json<VirtualOut>> {
+async fn get_one(
+    State(st): State<AppState>,
+    Path(id): Path<String>,
+) -> AppResult<Json<VirtualOut>> {
     Ok(Json(fetch(&st.pool, &id).await?))
 }
 

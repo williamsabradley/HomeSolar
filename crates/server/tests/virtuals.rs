@@ -52,10 +52,18 @@ async fn virtual_crud_and_validation() {
         .iter()
         .map(|v| v["key"].as_str().unwrap())
         .collect();
-    for k in ["self_consumption_w", "net_grid_power", "inverter_efficiency"] {
+    for k in [
+        "self_consumption_w",
+        "net_grid_power",
+        "inverter_efficiency",
+    ] {
         assert!(keys.contains(&k), "{keys:?}");
     }
-    assert!(list.as_array().unwrap().iter().all(|v| v["source"] == "virtual"));
+    assert!(list
+        .as_array()
+        .unwrap()
+        .iter()
+        .all(|v| v["source"] == "virtual"));
 
     // Create.
     let (s, b) = t
@@ -77,15 +85,33 @@ async fn virtual_crud_and_validation() {
 
     // Invalid creations.
     for (body, needle) in [
-        (json!({"key":"x1","name":"X","expression":"pv_power *"}), "position 10"),
-        (json!({"key":"x1","name":"X","expression":"pv_power + nope"}), "unknown tag 'nope'"),
-        (json!({"key":"x1","name":"X","expression":"x1 + 1"}), "itself"),
+        (
+            json!({"key":"x1","name":"X","expression":"pv_power *"}),
+            "position 10",
+        ),
+        (
+            json!({"key":"x1","name":"X","expression":"pv_power + nope"}),
+            "unknown tag 'nope'",
+        ),
+        (
+            json!({"key":"x1","name":"X","expression":"x1 + 1"}),
+            "itself",
+        ),
         (json!({"key":"x1","name":"X","expression":""}), "empty"),
-        (json!({"key":"pv_power","name":"X","expression":"1"}), "already exists"),
-        (json!({"key":"pi","name":"X","expression":"1"}), "function or constant"),
+        (
+            json!({"key":"pv_power","name":"X","expression":"1"}),
+            "already exists",
+        ),
+        (
+            json!({"key":"pi","name":"X","expression":"1"}),
+            "function or constant",
+        ),
         (json!({"key":"Bad","name":"X","expression":"1"}), "key"),
         (json!({"key":"x1","name":" ","expression":"1"}), "name"),
-        (json!({"key":"x1","name":"X","kind":"weird","expression":"1"}), "kind"),
+        (
+            json!({"key":"x1","name":"X","kind":"weird","expression":"1"}),
+            "kind",
+        ),
         (json!({"key":"x1","name":"X"}), "invalid body"),
     ] {
         let (s, b) = t.call("POST", "/api/virtuals", Some(body.clone())).await;
@@ -97,12 +123,20 @@ async fn virtual_crud_and_validation() {
     // Cycles: y depends on x; x may not then depend on y.
     for (k, e) in [("vx", "pv_power"), ("vy", "vx + 1")] {
         let (s, b) = t
-            .call("POST", "/api/virtuals", Some(json!({"key":k,"name":k,"expression":e})))
+            .call(
+                "POST",
+                "/api/virtuals",
+                Some(json!({"key":k,"name":k,"expression":e})),
+            )
             .await;
         assert_eq!(s, 200, "{b}");
     }
     let (s, b) = t
-        .call("PUT", "/api/virtuals/vx", Some(json!({"expression":"vy * 2"})))
+        .call(
+            "PUT",
+            "/api/virtuals/vx",
+            Some(json!({"expression":"vy * 2"})),
+        )
         .await;
     assert_eq!(s, 400, "{b}");
     assert!(b["error"].as_str().unwrap().contains("cycle"), "{b}");
@@ -123,8 +157,16 @@ async fn virtual_crud_and_validation() {
     assert_eq!(b["enabled"], false);
     assert_eq!(b["expression"], "pv_power * 2");
     // Modbus tags are not virtuals.
-    assert_eq!(t.call("PUT", "/api/virtuals/pv_power", Some(json!({"name":"x"}))).await.0, 404);
-    assert_eq!(t.call("DELETE", "/api/virtuals/pv_power", None).await.0, 404);
+    assert_eq!(
+        t.call("PUT", "/api/virtuals/pv_power", Some(json!({"name":"x"})))
+            .await
+            .0,
+        404
+    );
+    assert_eq!(
+        t.call("DELETE", "/api/virtuals/pv_power", None).await.0,
+        404
+    );
 
     // Delete: refused while referenced; samples are kept.
     let vx = tag_id(&t, "vx").await;
@@ -171,11 +213,18 @@ async fn virtual_crud_and_validation() {
     assert_eq!(b["position"], 11);
     assert_eq!(b["refs"], json!(["ac_power", "zz"]));
     let (_, b) = t
-        .call("POST", "/api/virtuals/validate", Some(v("integral(pv_power)")))
+        .call(
+            "POST",
+            "/api/virtuals/validate",
+            Some(v("integral(pv_power)")),
+        )
         .await;
     assert_eq!(b["ok"], true);
     assert!(b["value"].is_null());
-    assert!(b["note"].as_str().unwrap().contains("n/a in preview"), "{b}");
+    assert!(
+        b["note"].as_str().unwrap().contains("n/a in preview"),
+        "{b}"
+    );
     // No latest value for ac_power: valid, but no preview value.
     let (_, b) = t
         .call("POST", "/api/virtuals/validate", Some(v("ac_power * 2")))
@@ -223,7 +272,10 @@ async fn backfill_recomputes_history() {
     // A stale sample in the range is replaced.
     insert(&t, "pv_kw", &[ts[3]], &[-99.0]).await;
 
-    assert_eq!(t.get("/api/virtuals/pv_kw/backfill").await.1["state"], "idle");
+    assert_eq!(
+        t.get("/api/virtuals/pv_kw/backfill").await.1["state"],
+        "idle"
+    );
     let (s, b) = t
         .call(
             "POST",
@@ -270,16 +322,37 @@ async fn backfill_recomputes_history() {
     .await;
     let st = wait_backfill(&t, "pv_kwh").await;
     assert_eq!(st["state"], "done", "{st}");
-    let last: f64 = sqlx::query_scalar(
-        "SELECT value FROM samples WHERE tag_id = $1 ORDER BY ts DESC LIMIT 1",
-    )
-    .bind(kwh)
-    .fetch_one(&t.pool)
-    .await
-    .unwrap();
+    let last: f64 =
+        sqlx::query_scalar("SELECT value FROM samples WHERE tag_id = $1 ORDER BY ts DESC LIMIT 1")
+            .bind(kwh)
+            .fetch_one(&t.pool)
+            .await
+            .unwrap();
     // Trapezoid of a linear ramp 1000..1059 W over 59 min.
     let want = 10.0 + (1000.0 + 1059.0) / 2.0 * (59.0 * 60.0) / 3_600_000.0;
     assert!((last - want).abs() < 1e-9, "{last} vs {want}");
+
+    // With live values after the range, the recomputed total is shifted to end where they go on.
+    insert(&t, "pv_kwh", &[Utc::now() + Duration::minutes(5)], &[500.0]).await;
+    t.call(
+        "POST",
+        "/api/virtuals/pv_kwh/backfill",
+        Some(json!({"from":"now-150m"})),
+    )
+    .await;
+    let st = wait_backfill(&t, "pv_kwh").await;
+    assert_eq!(st["state"], "done", "{st}");
+    let vals: Vec<f64> = sqlx::query_scalar(
+        "SELECT value FROM samples WHERE tag_id = $1 AND ts > $2 AND ts < now() ORDER BY ts",
+    )
+    .bind(kwh)
+    .bind(end - Duration::hours(2))
+    .fetch_all(&t.pool)
+    .await
+    .unwrap();
+    assert_eq!(vals.len(), 60);
+    assert!((vals[59] - 500.0).abs() < 1e-9, "{vals:?}");
+    assert!((vals[0] - (500.0 - (want - 10.0))).abs() < 1e-9, "{vals:?}");
 
     // delta: first poll has no previous value.
     t.call(
@@ -296,7 +369,11 @@ async fn backfill_recomputes_history() {
         .get("/api/series?tags=pv_kw&from=now-3h&to=now&tier=1m")
         .await;
     assert_eq!(s, 200, "{b}");
-    assert_eq!(b["series"][0]["points"].as_array().unwrap().len(), 60, "{b}");
+    assert_eq!(
+        b["series"][0]["points"].as_array().unwrap().len(),
+        60,
+        "{b}"
+    );
 
     // Bad requests.
     for body in [
@@ -310,9 +387,13 @@ async fn backfill_recomputes_history() {
         assert_eq!(s, 400, "{body} -> {b}");
     }
     assert_eq!(
-        t.call("POST", "/api/virtuals/nope/backfill", Some(json!({"from":"now-1h"})))
-            .await
-            .0,
+        t.call(
+            "POST",
+            "/api/virtuals/nope/backfill",
+            Some(json!({"from":"now-1h"}))
+        )
+        .await
+        .0,
         404
     );
 }

@@ -115,6 +115,7 @@ export default function VirtualTagsEditor({
   useEffect(() => {
     if (!d.expression.trim()) {
       setCheck(undefined);
+      setChecking(false);
       return;
     }
     let cancelled = false;

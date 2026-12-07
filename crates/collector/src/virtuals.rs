@@ -9,8 +9,9 @@
 //!   sample for this poll.
 //! - The `scale` column is ignored for virtual tags: the expression is the whole formula.
 //! - `integral(x)`, `delta(x)` and `prev(x)` keep per-tag state in memory, keyed by
-//!   (tag id, expression); editing the expression resets it. A tag whose whole expression is
-//!   `integral(x)` resumes from its last stored value after a restart (see [`Evaluator::restore`]).
+//!   (tag id, expression); editing the expression resets it (except from one pure `integral(x)`
+//!   to another, which keeps the total). A `counter` tag whose whole expression is `integral(x)`
+//!   resumes from its last stored value after a restart (see [`Evaluator::restore`]).
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
@@ -53,7 +54,11 @@ impl Evaluator {
     /// Get (compiling or recompiling when the expression changed) the parsed expression.
     fn compile(&mut self, t: &Tag) {
         let src = t.expression.clone().unwrap_or_default();
-        if self.compiled.get(&t.id).is_some_and(|c| c.expression == src) {
+        if self
+            .compiled
+            .get(&t.id)
+            .is_some_and(|c| c.expression == src)
+        {
             return;
         }
         let expr = Expr::parse(&src).map_err(|e| e.to_string());
@@ -68,7 +73,11 @@ impl Evaluator {
                 let mut s = vec![SlotState::default(); e.slots.len()];
                 if e.is_pure_integral() {
                     // A restored value is used for the first compile after start only.
-                    if let Some(v) = carried.or_else(|| self.restored.get(&t.id).copied()) {
+                    // Restore only into counters: a gauge's last value is not a stored total.
+                    let restored = (t.kind == "counter")
+                        .then(|| self.restored.get(&t.id).copied())
+                        .flatten();
+                    if let Some(v) = carried.or(restored) {
                         s[0] = SlotState::with_acc(v);
                     }
                 }
@@ -210,7 +219,12 @@ mod tests {
             dtype: "u16".into(),
             scale: 1.0,
             unit: String::new(),
-            kind: "gauge".into(),
+            kind: if expr.is_some_and(|e| e.starts_with("integral(")) {
+                "counter"
+            } else {
+                "gauge"
+            }
+            .into(),
             enabled: true,
             verified: false,
             description: String::new(),
@@ -236,7 +250,11 @@ mod tests {
             tag(12, "c", Some("b + 1")),
             tag(11, "b", Some("a * 2")),
             tag(10, "a", Some("pv_power * 0.1")),
-            tag(13, "eff", Some("if(pv_power > 50, 100 * ac_power / pv_power, 0)")),
+            tag(
+                13,
+                "eff",
+                Some("if(pv_power > 50, 100 * ac_power / pv_power, 0)"),
+            ),
         ];
         let mut ev = Evaluator::new();
         let out = ev.evaluate(at(0), &virt, &tags, &[(1, 2000.0), (2, 1900.0)]);

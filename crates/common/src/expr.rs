@@ -48,7 +48,12 @@ impl StateFn {
 
 /// Built-in pure functions: (name, min args, max args (None = unbounded), description).
 pub const FUNCTIONS: &[(&str, usize, Option<usize>, &str)] = &[
-    ("if", 3, Some(3), "if(cond, a, b): a when cond is non-zero, else b"),
+    (
+        "if",
+        3,
+        Some(3),
+        "if(cond, a, b): a when cond is non-zero, else b",
+    ),
     ("abs", 1, Some(1), "absolute value"),
     ("sqrt", 1, Some(1), "square root"),
     ("cbrt", 1, Some(1), "cube root"),
@@ -79,8 +84,18 @@ pub const FUNCTIONS: &[(&str, usize, Option<usize>, &str)] = &[
     ("sign", 1, Some(1), "-1, 0 or 1"),
     ("deg", 1, Some(1), "radians to degrees"),
     ("rad", 1, Some(1), "degrees to radians"),
-    ("integral", 1, Some(1), "stateful: time integral of a W value, in kWh"),
-    ("delta", 1, Some(1), "stateful: change since the previous poll"),
+    (
+        "integral",
+        1,
+        Some(1),
+        "stateful: time integral of a W value, in kWh",
+    ),
+    (
+        "delta",
+        1,
+        Some(1),
+        "stateful: change since the previous poll",
+    ),
     ("prev", 1, Some(1), "stateful: value at the previous poll"),
 ];
 
@@ -353,8 +368,7 @@ impl Parser {
     /// Binary operators with precedence climbing (all left-associative).
     fn binary(&mut self, min_prec: u8) -> Result<Node, ParseError> {
         let mut lhs = self.unary()?;
-        loop {
-            let Tok::Op(op) = *self.peek() else { break };
+        while let Tok::Op(op) = *self.peek() {
             let Some((prec, bop)) = bin_prec(op) else {
                 break;
             };
@@ -449,7 +463,10 @@ impl Parser {
         };
         let stateful = StateFn::parse(fname);
         if stateful.is_some() && self.in_slot {
-            return self.err(pos, format!("{fname}() cannot be nested in another stateful function"));
+            return self.err(
+                pos,
+                format!("{fname}() cannot be nested in another stateful function"),
+            );
         }
         let was = self.in_slot;
         self.in_slot = was || stateful.is_some();
@@ -474,10 +491,7 @@ impl Parser {
                 Some(m) => format!("{min} to {m}"),
                 None => format!("at least {min}"),
             };
-            return self.err(
-                pos,
-                format!("{fname}() takes {want} argument(s), got {n}"),
-            );
+            return self.err(pos, format!("{fname}() takes {want} argument(s), got {n}"));
         }
         if let Some(func) = stateful {
             let arg = args.pop().expect("arity checked");
@@ -913,10 +927,7 @@ mod tests {
         assert_eq!(val("if(zero, 10, 20)"), 20.0);
         assert_eq!(val("if(zero > 0, 1 / zero, 0)"), 0.0);
         assert_eq!(val("if(1, 5, missing_tag)"), 5.0);
-        assert_eq!(
-            val("if(pv_power > 50, 100 * ac_power / pv_power, 0)"),
-            95.0
-        );
+        assert_eq!(val("if(pv_power > 50, 100 * ac_power / pv_power, 0)"), 95.0);
     }
 
     #[test]
@@ -939,7 +950,7 @@ mod tests {
             ("clamp(5, 0, 3)", 3.0),
             ("clamp(-5, 0, 3)", 0.0),
             ("round(2.5)", 3.0),
-            ("round(3.14159, 2)", 3.14),
+            ("round(1.23456, 3)", 1.235),
             ("round(1234, -2)", 1200.0),
             ("floor(-1.5)", -2.0),
             ("ceil(1.2)", 2.0),
@@ -1063,7 +1074,10 @@ mod tests {
             10.5
         ));
         // Missing input: total stays; a long gap is not integrated.
-        assert!(close(s.step(StateFn::Integral, 3605.0, None).unwrap(), 10.5));
+        assert!(close(
+            s.step(StateFn::Integral, 3605.0, None).unwrap(),
+            10.5
+        ));
         assert!(close(
             s.step(StateFn::Integral, 20000.0, Some(1000.0)).unwrap(),
             10.5
