@@ -2,6 +2,7 @@
 import { useEffect, useMemo, useState } from 'react';
 import EChart from '../components/EChart';
 import { useAsync } from '../api/hooks';
+import { cssVar } from '../widgets/lib/palette';
 import {
   type DayCounts,
   type EventRow,
@@ -50,41 +51,42 @@ function ActiveAlerts({ events, onAck, onAckAll }: { events: EventRow[]; onAck: 
 }
 
 const SERIES: { key: 'fault' | 'warning' | 'info'; name: string; color: string }[] = [
-  { key: 'fault', name: 'Fault', color: '#f85149' },
-  { key: 'warning', name: 'Warning', color: '#d29922' },
-  { key: 'info', name: 'Info', color: '#58a6ff' },
+  { key: 'fault', name: 'Fault', color: '--danger' },
+  { key: 'warning', name: 'Warning', color: '--warn' },
+  { key: 'info', name: 'Info', color: '--grid' },
 ];
 
 function Timeline({ days }: { days: DayCounts[] }) {
-  const option = useMemo(
-    () => ({
+  const option = useMemo(() => {
+    const muted = cssVar('--muted');
+    const border = cssVar('--border');
+    return {
       grid: { left: 36, right: 12, top: 32, bottom: 28 },
-      legend: { top: 0, textStyle: { color: '#8b98a5' } },
+      legend: { top: 0, textStyle: { color: muted } },
       tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true },
       xAxis: {
         type: 'category',
         data: days.map((d) => d.date.slice(5)),
-        axisLabel: { color: '#8b98a5' },
-        axisLine: { lineStyle: { color: '#2a3542' } },
+        axisLabel: { color: muted },
+        axisLine: { lineStyle: { color: border } },
       },
       yAxis: {
         type: 'value',
         minInterval: 1,
-        axisLabel: { color: '#8b98a5' },
-        splitLine: { lineStyle: { color: '#2a3542' } },
+        axisLabel: { color: muted },
+        splitLine: { lineStyle: { color: border } },
       },
       series: SERIES.map((s) => ({
         name: s.name,
         type: 'bar',
         stack: 'events',
         barMaxWidth: 18,
-        itemStyle: { color: s.color, borderColor: '#171e26', borderWidth: 1 },
+        itemStyle: { color: cssVar(s.color), borderColor: cssVar('--panel'), borderWidth: 1 },
         emphasis: { focus: 'series' },
         data: days.map((d) => d[s.key]),
       })),
-    }),
-    [days],
-  );
+    };
+  }, [days]);
   return (
     <section className="card">
       <h2>Events per day (30 days)</h2>

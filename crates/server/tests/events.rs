@@ -182,7 +182,8 @@ async fn fault_recovery_ack_rules_summary() {
         )
         .await;
     assert_eq!(s, 200, "{rules}");
-    assert_eq!(rules[0]["id"], "r1");
+    let rule_id = rules[0]["id"].as_str().unwrap().to_string();
+    assert!(rule_id.starts_with('r') && rule_id.len() == 9, "{rule_id}");
     assert_eq!(rules[0]["enabled"], true);
     let (_, got) = t.get("/api/events/rules").await;
     assert_eq!(got, rules);
@@ -202,10 +203,24 @@ async fn fault_recovery_ack_rules_summary() {
     poll(&t, at(41), &[("pv_power", 500.0)], true).await;
     assert!(det.step(&t.pool, TZ, at(41)).await.unwrap().is_empty());
     assert_eq!(active(&t).await.len(), 1);
+    // A restart keeps the rule's event (its ident is restored from the event).
+    let mut det = Detector::load(&t.pool).await.unwrap();
+    assert!(det.step(&t.pool, TZ, at(41)).await.unwrap().is_empty());
+    // Editing the rule replaces its active event.
+    let mut edited = rules.clone();
+    edited[0]["severity"] = json!("warning");
+    let (s, saved) = t.call("PUT", "/api/events/rules", Some(edited)).await;
+    assert_eq!(s, 200);
+    assert_eq!(saved[0]["id"], rule_id.as_str());
+    let evs = det.step(&t.pool, TZ, at(42)).await.unwrap();
+    assert_eq!(evs.len(), 2);
+    assert!(evs[0].cleared_at.is_some());
+    assert_eq!(evs[1].severity, "warning");
+    assert!(evs[1].active);
     // Deleting the rule clears its event.
     let (s, _) = t.call("PUT", "/api/events/rules", Some(json!([]))).await;
     assert_eq!(s, 200);
-    let evs = det.step(&t.pool, TZ, at(42)).await.unwrap();
+    let evs = det.step(&t.pool, TZ, at(43)).await.unwrap();
     assert_eq!(evs.len(), 1);
     assert!(evs[0].cleared_at.is_some());
     assert!(active(&t).await.is_empty());
@@ -251,14 +266,15 @@ async fn fault_recovery_ack_rules_summary() {
     let (_, v) = t.get("/api/events/config").await;
     assert_eq!(v["temp_warn_c"], 65.0);
 
-    // Summary: 1 fault, 2 status changes + 1 rule (info), 1 warning; nothing active.
+    // Summary: 1 fault, 2 status changes + 1 rule (info), 2 warnings (edited rule, collector);
+    // nothing active.
     let (s, v) = t.get("/api/events/summary").await;
     assert_eq!(s, 200);
     assert_eq!(v["last_24h"]["fault"], 1);
     assert_eq!(v["last_24h"]["info"], 3);
-    assert_eq!(v["last_24h"]["warning"], 1);
-    assert_eq!(v["last_24h"]["total"], 5);
-    assert_eq!(v["last_7d"]["total"], 5);
+    assert_eq!(v["last_24h"]["warning"], 2);
+    assert_eq!(v["last_24h"]["total"], 6);
+    assert_eq!(v["last_7d"]["total"], 6);
     assert_eq!(v["active_count"], 0);
 
     // Per-day counts.
@@ -274,14 +290,14 @@ async fn fault_recovery_ack_rules_summary() {
                 + d["fault"].as_i64().unwrap()
         })
         .sum();
-    assert_eq!(sum, 5);
+    assert_eq!(sum, 6);
     let (s, _) = t.get("/api/events/daily?days=0").await;
     assert_eq!(s, 400);
 
     // Acknowledge everything that is left.
     let (s, v) = t.call("POST", "/api/events/ack-all", None).await;
     assert_eq!(s, 200);
-    assert_eq!(v["acknowledged"], 4);
+    assert_eq!(v["acknowledged"], 5);
     let (_, v) = t.get("/api/events?acknowledged=false").await;
     assert_eq!(v["total"], 0);
 }

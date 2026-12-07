@@ -167,6 +167,17 @@ async fn ack_all(State(st): State<AppState>, jar: SignedCookieJar) -> AppResult<
     .execute(&st.pool)
     .await?
     .rows_affected();
+    // Push the (now acknowledged) active events so other clients update at once.
+    if n > 0 {
+        let active: Vec<Event> = sqlx::query_as(&format!(
+            "SELECT {EVENT_COLS} FROM events WHERE cleared_at IS NULL ORDER BY ts DESC LIMIT 500"
+        ))
+        .fetch_all(&st.pool)
+        .await?;
+        for ev in &active {
+            st.live.publish(crate::events::ws_message(ev));
+        }
+    }
     Ok(Json(json!({ "acknowledged": n })))
 }
 

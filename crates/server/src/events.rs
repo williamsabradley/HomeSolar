@@ -428,23 +428,39 @@ pub fn validate_rules(mut rules: Vec<Rule>, tags: &HashSet<String>) -> Result<Ve
             }
         }
     }
-    // New rules get `r<N>` with N above every existing numeric id, so ids are never reused
-    // within one rule set.
-    let mut next = rules
-        .iter()
-        .filter_map(|r| r.id.strip_prefix('r')?.parse::<u64>().ok())
-        .max()
-        .unwrap_or(0)
-        + 1;
+    // New rules get a random id (`r` + 8 hex digits), so a deleted rule's id (and its active
+    // event) is never inherited by a new rule.
     for r in rules.iter_mut().filter(|r| r.id.is_empty()) {
-        while ids.contains(&format!("r{next}")) {
-            next += 1;
-        }
-        r.id = format!("r{next}");
+        let id = loop {
+            let id = format!("r{:08x}", rand::random::<u32>());
+            if !ids.contains(&id) {
+                break id;
+            }
+        };
+        r.id = id;
         ids.insert(r.id.clone());
-        next += 1;
     }
     Ok(rules)
+}
+
+/// Identity of a rule's definition (FNV-1a over tag, op, threshold, severity and message), so
+/// editing a rule replaces its active event. Stable across restarts (stored in the event's
+/// `data.ident`).
+pub fn rule_ident(r: &Rule) -> i64 {
+    let def = format!(
+        "{}|{}|{}|{}|{}",
+        r.tag,
+        r.op.as_str(),
+        r.value.to_bits(),
+        r.severity.as_str(),
+        r.message
+    );
+    let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+    for b in def.bytes() {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0100_0000_01b3);
+    }
+    h as i64
 }
 
 fn fmt_num(v: f64) -> String {
@@ -537,8 +553,9 @@ pub struct Obs {
     pub cond: String,
     /// Some(true/false) = condition holds / does not; None = unknown (stale or missing data).
     pub active: Option<bool>,
-    /// Identity of the condition's current state (e.g. the fault code). An active event whose
-    /// ident differs is cleared and replaced at once.
+    /// Identity of the condition's current state (fault code, derating mode, rule definition).
+    /// An active event whose ident differs is cleared and replaced at once; None = unknown or
+    /// not applicable (never replaces).
     pub ident: Option<i64>,
     /// Seconds the condition must hold before raising / be absent before clearing.
     pub set_s: f64,
@@ -569,7 +586,9 @@ pub fn evaluate(inp: &Inputs, cfg: &EventConfig, rules: &[Rule]) -> Vec<Obs> {
         out.push(Obs {
             cond: "fault".into(),
             active,
-            ident: Some(code),
+            // Unknown code (stale/missing register) = "unchanged", so a fault is not replaced
+            // just because one read of fault_code failed.
+            ident: fault,
             set_s: 0.0,
             clear_s: 0.0,
             event: NewEvent::new(Severity::Fault, "fault", "fault", message)
@@ -785,7 +804,7 @@ pub fn evaluate(inp: &Inputs, cfg: &EventConfig, rules: &[Rule]) -> Vec<Obs> {
         out.push(Obs {
             cond: format!("rule:{}", r.id),
             active: v.map(|v| r.op.eval(v, r.value)),
-            ident: None,
+            ident: Some(rule_ident(r)),
             set_s: r.for_s,
             clear_s: r.for_s,
             event: ev,
@@ -846,7 +865,7 @@ impl Track {
                 self.false_since = None;
                 let since = *self.true_since.get_or_insert(now);
                 if self.event_id.is_some() {
-                    if self.ident != ident {
+                    if ident.is_some() && self.ident != ident {
                         Action::Replace
                     } else {
                         Action::Hold
@@ -1071,24 +1090,26 @@ pub struct Detector {
     pub state: DetectorState,
     /// The state as last written to settings.
     saved: DetectorState,
+    /// Time of the first step (stale data is not reported during the first `stale_s` after a
+    /// start, so a restart does not raise a false alarm from pre-downtime timestamps).
+    started: Option<DateTime<Utc>>,
 }
 
 impl Detector {
     /// Rebuild memory from the active condition events and the persisted state.
     pub async fn load(pool: &PgPool) -> anyhow::Result<Self> {
-        let rows: Vec<(i64, String, Option<i32>, DateTime<Utc>)> = sqlx::query_as(
-            "SELECT id, cond, code, ts FROM events WHERE cleared_at IS NULL AND cond IS NOT NULL",
+        let rows: Vec<(i64, String, Option<i64>, DateTime<Utc>)> = sqlx::query_as(
+            "SELECT id, cond,
+                    CASE WHEN jsonb_typeof(data->'ident') = 'number'
+                         THEN (data->>'ident')::numeric::bigint END,
+                    ts
+             FROM events WHERE cleared_at IS NULL AND cond IS NOT NULL",
         )
         .fetch_all(pool)
         .await?;
         let tracks = rows
             .into_iter()
-            .map(|(id, cond, code, ts)| {
-                // Only conditions that use an ident store it in `code`.
-                let ident =
-                    (cond == "fault" || cond == "derating").then(|| code.unwrap_or(0) as i64);
-                (cond, Track::active(id, ident, ts))
-            })
+            .map(|(id, cond, ident, ts)| (cond, Track::active(id, ident, ts)))
             .collect();
         let state = match common::settings::get::<DetectorState>(pool, STATE_KEY).await {
             Ok(s) => s.unwrap_or_default(),
@@ -1101,6 +1122,7 @@ impl Detector {
             tracks,
             saved: state.clone(),
             state,
+            started: None,
         })
     }
 
@@ -1111,8 +1133,21 @@ impl Detector {
         tz: Tz,
         now: DateTime<Utc>,
     ) -> anyhow::Result<Vec<Event>> {
-        let (inp, cfg, rules) = load_inputs(pool, now).await?;
         let mut changed = Vec::new();
+        self.step_into(pool, tz, now, &mut changed).await?;
+        Ok(changed)
+    }
+
+    /// `step`, collecting written/cleared events into `changed` (kept even when a later write
+    /// fails, so the caller can still publish them).
+    pub async fn step_into(
+        &mut self,
+        pool: &PgPool,
+        tz: Tz,
+        now: DateTime<Utc>,
+        changed: &mut Vec<Event>,
+    ) -> anyhow::Result<()> {
+        let (inp, cfg, rules) = load_inputs(pool, now).await?;
 
         // Status changes (one-off info events).
         if let Some(s) = inp.fresh("inverter_status", cfg.stale_s).map(|v| v as i64) {
@@ -1136,13 +1171,19 @@ impl Detector {
         }
 
         // Conditions.
-        let obs = evaluate(&inp, &cfg, &rules);
+        let mut obs = evaluate(&inp, &cfg, &rules);
+        let started = *self.started.get_or_insert(now);
+        if secs(now - started) < cfg.stale_s {
+            for o in obs.iter_mut().filter(|o| o.cond == "stale_data") {
+                o.active = None;
+            }
+        }
         let seen: HashSet<&str> = obs.iter().map(|o| o.cond.as_str()).collect();
         for o in &obs {
             let track = self.tracks.entry(o.cond.clone()).or_default();
             match track.update(now, o.active, o.ident, o.set_s, o.clear_s) {
                 Action::Hold => {}
-                Action::Raise => raise(pool, track, o, now, &mut changed).await?,
+                Action::Raise => raise(pool, track, o, now, changed).await?,
                 Action::Clear => {
                     if let Some(id) = track.event_id.take() {
                         changed.extend(clear(pool, id, now).await?);
@@ -1153,7 +1194,7 @@ impl Detector {
                     if let Some(id) = track.event_id.take() {
                         changed.extend(clear(pool, id, now).await?);
                     }
-                    raise(pool, track, o, now, &mut changed).await?;
+                    raise(pool, track, o, now, changed).await?;
                 }
             }
         }
@@ -1192,7 +1233,7 @@ impl Detector {
             common::settings::set(pool, STATE_KEY, &self.state).await?;
             self.saved = self.state.clone();
         }
-        Ok(changed)
+        Ok(())
     }
 }
 
@@ -1205,7 +1246,12 @@ async fn raise(
     now: DateTime<Utc>,
     changed: &mut Vec<Event>,
 ) -> anyhow::Result<()> {
-    match insert(pool, &o.event, now, Some(&o.cond)).await? {
+    // Keep the ident with the event so a restart can tell whether it still matches.
+    let mut ev = o.event.clone();
+    if let (Some(ident), Some(data)) = (o.ident, ev.data.as_object_mut()) {
+        data.insert("ident".into(), ident.into());
+    }
+    match insert(pool, &ev, now, Some(&o.cond)).await? {
         Some(ev) => {
             track.event_id = Some(ev.id);
             changed.push(ev);
@@ -1248,13 +1294,13 @@ pub fn spawn(state: AppState) {
         let mut failing = false;
         loop {
             tick.tick().await;
-            match det.step(&pool, tz, Utc::now()).await {
-                Ok(events) => {
-                    failing = false;
-                    for ev in &events {
-                        state.live.publish(ws_message(ev));
-                    }
-                }
+            let mut events = Vec::new();
+            let res = det.step_into(&pool, tz, Utc::now(), &mut events).await;
+            for ev in &events {
+                state.live.publish(ws_message(ev));
+            }
+            match res {
+                Ok(()) => failing = false,
                 Err(e) => {
                     // Log once per failure streak.
                     if !failing {
@@ -1391,6 +1437,8 @@ mod tests {
             Action::Replace
         );
         tr.ident = Some(30);
+        // Unknown ident (e.g. a stale fault_code while the status still says fault): keep.
+        assert_eq!(tr.update(t(17), Some(true), None, 0.0, 0.0), Action::Hold);
         assert_eq!(
             tr.update(t(20), Some(false), Some(0), 0.0, 0.0),
             Action::Clear
@@ -1585,6 +1633,20 @@ mod tests {
     }
 
     #[test]
+    fn rule_ident_tracks_definition() {
+        let a = rule("pv_power", Op::Gt, 100.0);
+        let mut b = a.clone();
+        b.for_s = 99.0;
+        b.enabled = false;
+        assert_eq!(rule_ident(&a), rule_ident(&b));
+        b.value = 101.0;
+        assert_ne!(rule_ident(&a), rule_ident(&b));
+        let mut c = a.clone();
+        c.severity = Severity::Fault;
+        assert_ne!(rule_ident(&a), rule_ident(&c));
+    }
+
+    #[test]
     fn rule_validation() {
         let tags: HashSet<String> = ["pv_power", "fault_code"]
             .iter()
@@ -1595,7 +1657,7 @@ mod tests {
         let b = rule("fault_code", Op::Eq, 25.0);
         let out = validate_rules(vec![a.clone(), b.clone()], &tags).unwrap();
         assert_eq!(out[0].id, "r3");
-        assert_eq!(out[1].id, "r4");
+        assert!(out[1].id.starts_with('r') && out[1].id.len() == 9 && out[1].id != "r3");
         assert!(validate_rules(vec![rule("nope", Op::Gt, 1.0)], &tags).is_err());
         let mut bad = b.clone();
         bad.value = f64::NAN;

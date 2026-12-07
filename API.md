@@ -170,15 +170,15 @@ Tags can be given by id or by key.
 | kind | severity | raised when | delay (raise / clear) |
 |---|---|---|---|
 | `status_change` | info, one-off | `inverter_status` changes: 0 Waiting, 1 Normal, 2 Checking, 3 Fault, 4 Flash, 5 Normal (PV+battery online), 6 Normal (battery online), 7 Off-grid (PV), 8 Off-grid (battery), else "Status N" | — |
-| `fault` | fault | `fault_code` ≠ 0 or status = 3; message decodes known Growatt codes (1–23 "Error 99+x", 24–32, 200–203, 300–304, 405–414), else "fault code N"; a new code replaces the event | 0 / 0 |
+| `fault` | fault | `fault_code` ≠ 0 or status = 3; message decodes known Growatt codes (1–23 "Error 99+x", 24–32, 200–203, 300–304, 405–414), else "fault code N"; a new code replaces the event (an unreadable code does not) | 0 / 0 |
 | `derating` | info for 7, 8, 13, 14, 15 (commanded limit, ramp, export limit); warning otherwise | `derating_mode` ≠ 0 (decoded reason) | 0 / 0 |
 | `collector_disconnected` | warning | collector reports `connected:false` (its status is fresh) | `disconnect_for_s` (10) / 0 |
-| `stale_data` | warning | no collector status update for > `stale_s` (60 s), or connected but no new `tag_latest` value for > `stale_s` | 0 / 0 |
+| `stale_data` | warning | no collector status update for > `stale_s` (60 s), or connected but no new `tag_latest` value for > `stale_s`; not reported during the first `stale_s` after the server starts | 0 / 0 |
 | `over_temperature` | warning | `inverter_temp` ≥ `temp_warn_c` (70 °C) | `temp_for_s` (30) |
 | `grid_voltage` | warning | `l1/l2/l3_voltage` outside `grid_v_min`–`grid_v_max` (216–253 V); < 50 V = not measured | `grid_for_s` (30) |
 | `grid_frequency` | warning | `grid_frequency` outside `grid_f_min`–`grid_f_max` (49.5–50.5 Hz); < 40 Hz = not measured | `grid_for_s` (30) |
 | `pv_voltage` | warning | `pv1/pv2_voltage` > `pv_v_max` (1000 V) | 10 / 10 |
-| `rule` | per rule | user rule `tag op value` holds; deleting/disabling a rule clears its event | `for_s` / `for_s` |
+| `rule` | per rule | user rule `tag op value` holds; deleting/disabling a rule clears its event; editing its tag/op/value/severity/message replaces it | `for_s` / `for_s` |
 | `daily_summary` | info, one-off | first step after local midnight: yesterday's generation/consumption/import/export (unit 5 energy logic), `data` = `{date, generation, consumption, import, export}` | — |
 
 - New and cleared events (and acknowledgements) are pushed to `/live/ws` clients as `{type:"event", event}` (only while a client is connected); the UI also polls.
@@ -188,10 +188,10 @@ Tags can be given by id or by key.
 | GET | /events | `from,to` (time strings), `severity` (comma list), `kind` (comma list), `active` (bool), `acknowledged` (bool), `q` (search in message/kind/tag), `limit` (1..1000, default 100), `offset` | `{total, limit, offset, events: Event[]}` newest first. 400 on a bad severity/limit/offset/time. |
 | GET | /events/active | | `Event[]` (all active, newest first) |
 | POST | /events/:id/ack | | `Event` (acknowledged by the session user; acknowledging again keeps the first ack). 404 if missing. |
-| POST | /events/ack-all | | `{acknowledged: n}` (every unacknowledged event) |
+| POST | /events/ack-all | | `{acknowledged: n}` (every unacknowledged event); the active events are pushed to WS clients |
 | GET | /events/summary | | `{last_24h, last_7d, active, active_unacknowledged: {info,warning,fault,total}, active_count}` |
 | GET | /events/daily | `days` (1..366, default 30) | `[{date, info, warning, fault}]` per local day, oldest first, today included |
-| GET/PUT | /events/rules | `Rule[]` = `{id?, tag, op: > < >= <= ==, value, for_s?=0 (0..86400), severity?=warning, message?="" (≤ 200 chars; `{value}`, `{threshold}`, `{tag}` substituted; empty = generated), enabled?=true}` | `Rule[]` with ids assigned (`r<N>`). 400: unknown tag, bad op/severity, non-finite value, for_s out of range, bad/duplicate id, > 100 rules, unknown fields. |
+| GET/PUT | /events/rules | `Rule[]` = `{id?, tag, op: > < >= <= ==, value, for_s?=0 (0..86400), severity?=warning, message?="" (≤ 200 chars; `{value}`, `{threshold}`, `{tag}` substituted; empty = generated), enabled?=true}` | `Rule[]` with ids assigned to new rules (`r` + 8 random hex digits). 400: unknown tag, bad op/severity, non-finite value, for_s out of range, bad/duplicate id, > 100 rules, unknown fields. |
 | GET/PUT | /events/config | `EventConfig` `{temp_warn_c, temp_for_s, grid_v_min, grid_v_max, grid_f_min, grid_f_max, grid_for_s, pv_v_max, stale_s, disconnect_for_s, daily_summary}` (missing fields = defaults above) | `EventConfig`. 400: negative/non-finite numbers, min ≥ max, stale_s < 10, delays > 86400, unknown fields. |
 
 **Unit 11: virtual tags** (`routes/virtuals.rs`, `crates/collector/src/virtuals.rs`, `crates/common/src/expr.rs`, migration `0111_virtuals.sql`)
