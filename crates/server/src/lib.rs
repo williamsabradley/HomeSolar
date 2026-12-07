@@ -4,6 +4,7 @@ pub mod error;
 pub mod jobs;
 pub mod routes;
 pub mod state;
+pub mod tiering;
 
 pub use error::{AppError, AppResult};
 pub use state::AppState;
