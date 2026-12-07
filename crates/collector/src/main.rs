@@ -107,6 +107,7 @@ async fn main() -> anyhow::Result<()> {
     common::db::wait_for_schema(&pool).await?;
 
     let mut poller = Poller::new(cfg.timezone);
+    let mut virt = virtuals::Evaluator::new();
     // Continue counters from what is stored so lifetime totals stay monotonic across restarts.
     match sqlx::query_as::<_, (i32, String, String, chrono::DateTime<Utc>, f64)>(
         "SELECT t.id, t.key, t.kind, l.ts, l.value FROM tag_latest l JOIN tags t ON t.id = l.tag_id",
@@ -114,7 +115,10 @@ async fn main() -> anyhow::Result<()> {
     .fetch_all(&pool)
     .await
     {
-        Ok(rows) => poller.restore(&rows),
+        Ok(rows) => {
+            virt.restore(rows.iter().map(|r| (r.0, r.4)));
+            poller.restore(&rows);
+        }
         Err(e) => tracing::warn!("loading latest values failed: {e:#}"),
     }
     let mut live = load_live(&pool, &cfg, None).await;
@@ -188,7 +192,7 @@ async fn main() -> anyhow::Result<()> {
             }
         } else {
             // Derived/virtual tags computed from this poll's values (unit 11).
-            let derived = virtuals::evaluate(&virtual_tags, &tags, &poll.values);
+            let derived = virt.evaluate(ts, &virtual_tags, &tags, &poll.values);
             poll.values.extend(derived);
             if let Err(e) = writer::write(&pool, ts, &poll.values).await {
                 tracing::error!("db write failed: {e:#}");
