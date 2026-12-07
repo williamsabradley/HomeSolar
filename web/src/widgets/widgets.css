@@ -1,0 +1,43 @@
+/* Widget library styles (unit 7). Uses the theme variables from styles.css. */
+.hs-frame { display: flex; flex-direction: column; height: 100%; min-height: 0; background: var(--panel); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }
+.hs-frame-head { display: flex; align-items: center; gap: 0.5rem; padding: 0.4rem 0.7rem; border-bottom: 1px solid var(--border); min-height: 2.1rem; }
+.hs-frame-title { flex: 1; min-width: 0; font-weight: 600; font-size: 0.92rem; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.hs-frame-actions { display: flex; gap: 0.3rem; align-items: center; }
+.hs-frame-actions button { padding: 0.15rem 0.5rem; font-size: 0.8rem; }
+.hs-frame-body { flex: 1; min-height: 0; position: relative; padding: 0.25rem; }
+
+.hs-widget { position: relative; width: 100%; height: 100%; min-height: 0; display: flex; flex-direction: column; }
+.hs-widget-chart { flex: 1; min-height: 0; }
+.hs-state { position: absolute; inset: 0; display: grid; place-items: center; color: var(--muted); font-size: 0.88rem; text-align: center; padding: 0.5rem; pointer-events: none; }
+.hs-state.error { color: var(--danger); }
+.hs-state.loading { background: transparent; }
+.hs-overlay { position: absolute; top: 4px; right: 6px; display: flex; gap: 0.3rem; align-items: center; z-index: 2; }
+.hs-badge { font-size: 0.72rem; color: var(--muted); background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 0.05rem 0.5rem; white-space: nowrap; }
+.hs-overlay button { padding: 0.05rem 0.5rem; font-size: 0.72rem; border-radius: 999px; }
+
+.hs-stat { display: flex; flex-direction: column; height: 100%; min-height: 0; padding: 0.25rem 0.5rem; }
+.hs-stat-value { font-size: clamp(1.4rem, 4.5vh, 2.8rem); font-weight: 700; line-height: 1.1; white-space: nowrap; }
+.hs-stat-unit { font-size: 0.55em; font-weight: 500; color: var(--muted); margin-left: 0.25rem; }
+.hs-stat-delta { font-size: 0.85rem; color: var(--muted); }
+.hs-stat-delta.up { color: var(--battery); }
+.hs-stat-delta.down { color: var(--danger); }
+.hs-stat-spark { flex: 1; min-height: 40px; }
+
+.hs-table { overflow: auto; height: 100%; }
+.hs-table table { font-size: 0.88rem; }
+.hs-table td.num, .hs-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.hs-swatch { display: inline-block; width: 0.6rem; height: 0.6rem; border-radius: 2px; margin-right: 0.4rem; vertical-align: middle; }
+
+.hs-text { height: 100%; overflow: auto; padding: 0.25rem 0.5rem; line-height: 1.45; }
+.hs-text h1, .hs-text h2, .hs-text h3 { margin: 0.2rem 0 0.4rem; }
+.hs-text p { margin: 0 0 0.5rem; }
+.hs-text ul { margin: 0 0 0.5rem; padding-left: 1.2rem; }
+.hs-text code { background: var(--panel-2); padding: 0 0.25rem; border-radius: 4px; }
+
+.hs-editor { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 0.6rem 0.8rem; align-items: end; }
+.hs-editor label.check { flex-direction: row; align-items: center; gap: 0.4rem; }
+.hs-editor .wide { grid-column: 1 / -1; }
+.hs-editor input[type='color'] { padding: 0.1rem; height: 2rem; width: 100%; }
+
+.hs-gallery { display: grid; grid-template-columns: repeat(auto-fill, minmax(420px, 1fr)); gap: 1rem; }
+.hs-gallery > div { height: 300px; }
