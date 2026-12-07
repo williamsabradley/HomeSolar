@@ -8,6 +8,7 @@ import DashboardPage from './pages/DashboardPage';
 import TrendsPage from './pages/TrendsPage';
 import ReportsPage from './pages/ReportsPage';
 import ForecastPage from './pages/ForecastPage';
+import DayNightPage from './pages/DayNightPage';
 import EventsPage from './pages/EventsPage';
 import StoragePage from './pages/StoragePage';
 import SettingsPage from './pages/SettingsPage';
@@ -28,6 +29,7 @@ function Protected() {
         <Route path="/reports" element={<ReportsPage />} />
         <Route path="/forecast" element={<ForecastPage />} />
         <Route path="/costs" element={<CostsPage />} />
+        <Route path="/reports/daynight" element={<DayNightPage />} />
         <Route path="/events" element={<EventsPage />} />
         <Route path="/virtual" element={<VirtualTagsPage />} />
         <Route path="/storage" element={<StoragePage />} />

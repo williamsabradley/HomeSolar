@@ -11,6 +11,8 @@ const NAV = [
   { to: '/reports', label: 'Energy' },
   { to: '/forecast', label: 'Forecast' },
   { to: '/costs', label: 'Costs' },
+  { to: '/reports', label: 'Energy', end: true },
+  { to: '/reports/daynight', label: 'Day vs night', sub: true },
   { to: '/events', label: 'Events' },
   { to: '/virtual', label: 'Virtual tags' },
   { to: '/storage', label: 'Storage' },
@@ -49,7 +51,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         <div className="brand">☀ HomeSolar</div>
         <nav>
           {NAV.map((n) => (
-            <NavLink key={n.to} to={n.to} end={n.end}>
+            <NavLink key={n.to} to={n.to} end={n.end} className={n.sub ? 'sub' : undefined}>
               {n.label}
             </NavLink>
           ))}
