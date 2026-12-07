@@ -14,6 +14,10 @@
 //               buckets sum their days.
 //             * hour buckets: last - last(previous bucket) when the previous bucket is the same local
 //               day, else last - 0 (the counter restarted at midnight). Negative deltas clamp as above.
+//
+// Buckets are formed in the BROWSER's local time zone. The server aligns day buckets to its TZ, so
+// the browser and the server are assumed to share a time zone (the normal single-household setup);
+// otherwise day/week/month bars shift by the zone difference.
 
 import type { SeriesPoint, Tag } from '../../api/types';
 

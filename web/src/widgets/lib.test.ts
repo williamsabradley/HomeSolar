@@ -39,6 +39,8 @@ describe('range', () => {
     expect(rangeToMs({ from: 'now-1h', to: 'now' }, now)).toEqual({ from: now - H, to: now });
     expect(parseDuration('15m')).toBe(900_000);
     expect(parseDuration('x')).toBeUndefined();
+    expect(parseDuration('1.5h')).toBeUndefined();
+    expect(parseOverride('now-0.5d')).toBeUndefined();
   });
   it('live detection and point clamping', () => {
     expect(isLive({ from: 'now-1h', to: 'now' })).toBe(true);

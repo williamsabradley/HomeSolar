@@ -1,34 +1,18 @@
 // Data hooks shared by the widgets: series (abortable), tag metadata (cached), latest values (shared poller).
-import { useEffect, useRef, useState, type RefObject } from 'react';
-import { api, ApiError, qs } from '../../api/client';
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { api, get, qs } from '../../api/client';
 import type { Latest, SeriesResponse, Tag, TimeRange } from '../../api/types';
 import { clampPoints } from './range';
 
-/** GET /api/series with an AbortSignal (api.series has no signal parameter). */
-export async function fetchSeries(
+/** GET /api/series, abortable. */
+export function fetchSeries(
   tags: string[],
   from: string | number,
   to: string | number,
   points: number,
   signal?: AbortSignal,
 ): Promise<SeriesResponse> {
-  const res = await fetch(`/api/series${qs({ tags: tags.join(','), from, to, points: clampPoints(points) })}`, {
-    credentials: 'same-origin',
-    signal,
-  });
-  if (res.status === 401) window.dispatchEvent(new Event('hs:unauthorized'));
-  const text = await res.text();
-  let data: unknown = null;
-  try {
-    data = text ? JSON.parse(text) : null;
-  } catch {
-    data = null;
-  }
-  if (!res.ok) {
-    const msg = data && typeof data === 'object' && 'error' in data ? String((data as { error: unknown }).error) : res.statusText;
-    throw new ApiError(res.status, msg);
-  }
-  return data as SeriesResponse;
+  return get<SeriesResponse>(`/series${qs({ tags: tags.join(','), from, to, points: clampPoints(points) })}`, signal);
 }
 
 export interface SeriesState {
@@ -104,18 +88,31 @@ export function loadTagMeta(force = false): Promise<Map<string, Tag>> {
   return tagsPromise;
 }
 
-/** Tag metadata keyed by tag key (undefined while loading or on error). */
-export function useTagMeta(): Map<string, Tag> | undefined {
+/**
+ * Tag metadata keyed by tag key (undefined while loading). When one of `keys` is missing from the
+ * cached map (a tag created after page load), the cache is refreshed once for that key set.
+ */
+export function useTagMeta(keys: string[] = []): Map<string, Tag> | undefined {
   const [meta, setMeta] = useState<Map<string, Tag> | undefined>();
+  const refreshed = useRef('');
+  const keySig = keys.join(',');
   useEffect(() => {
     let live = true;
     loadTagMeta()
+      .then((m) => {
+        if (keys.some((k) => !m.has(k)) && refreshed.current !== keySig) {
+          refreshed.current = keySig;
+          return loadTagMeta(true);
+        }
+        return m;
+      })
       .then((m) => live && setMeta(m))
       .catch(() => live && setMeta(new Map()));
     return () => {
       live = false;
     };
-  }, []);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keySig]);
   return meta;
 }
 
@@ -163,21 +160,25 @@ export function useLatest(): LatestSnapshot & { loading: boolean } {
   return { ...snap, loading: !snap.data && !snap.error };
 }
 
-/** Width of an element in px (rounded to 50 px to avoid refetch storms while resizing). */
-export function useElementWidth<T extends HTMLElement>(): [RefObject<T>, number | undefined] {
-  const ref = useRef<T>(null);
+/**
+ * Width of an element in px (rounded to 50 px to avoid refetch storms while resizing). Returns a
+ * callback ref, so measuring starts whenever the element is (re)mounted.
+ */
+export function useElementWidth<T extends HTMLElement>(): [(el: T | null) => void, number | undefined] {
   const [w, setW] = useState<number | undefined>();
-  useEffect(() => {
-    const el = ref.current;
+  const ro = useRef<ResizeObserver | null>(null);
+  const ref = useCallback((el: T | null) => {
+    ro.current?.disconnect();
+    ro.current = null;
     if (!el) return;
     const update = () => {
       const width = el.clientWidth;
       if (width > 0) setW(Math.max(50, Math.round(width / 50) * 50));
     };
     update();
-    const ro = new ResizeObserver(update);
-    ro.observe(el);
-    return () => ro.disconnect();
+    ro.current = new ResizeObserver(update);
+    ro.current.observe(el);
   }, []);
+  useEffect(() => () => ro.current?.disconnect(), []);
   return [ref, w];
 }

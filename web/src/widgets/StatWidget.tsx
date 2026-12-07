@@ -30,12 +30,12 @@ export function pctChange(cur: number | undefined, prev: number | undefined): nu
 export default function StatWidget({ def }: WidgetProps) {
   const o = def.options;
   const key = def.tags[0];
-  const hours = Math.max(1, optNum(o, 'hours', 24));
+  const hours = Math.max(1, Math.round(optNum(o, 'hours', 24))); // server durations are integers
   const mode = optStr<Mode>(o, 'value', 'latest');
   const compare = optBool(o, 'compare');
   const sparkline = optBool(o, 'sparkline', true);
   const decimals = optNum(o, 'decimals');
-  const meta = useTagMeta();
+  const meta = useTagMeta(def.tags);
   const latest = useLatest();
   // One fetch covers both the current and (when comparing) the previous period.
   const fetchHours = compare ? hours * 2 : hours;

@@ -25,7 +25,7 @@ export default function PieWidget({ def, range }: WidgetProps) {
   const donut = optBool(o, 'donut', true);
   const eff = resolveRange(range, o.range);
   const latest = useLatest();
-  const meta = useTagMeta();
+  const meta = useTagMeta(def.tags);
   const res = useSeries(def.tags, eff, 1000, { enabled: mode === 'energy', refreshMs: isLive(eff) ? 5 * 60_000 : undefined });
 
   const slices: Slice[] = useMemo(() => {

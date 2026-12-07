@@ -16,7 +16,7 @@ export default function TableWidget({ def, range }: WidgetProps) {
   const decimals = optNum(o, 'decimals');
   const eff = resolveRange(range, o.range);
   const latest = useLatest();
-  const meta = useTagMeta();
+  const meta = useTagMeta(def.tags);
   const res = useSeries(def.tags, eff, 500, { enabled: mode === 'stats', refreshMs: isLive(eff) ? 60_000 : undefined });
   const colors = seriesColors(def.tags, optRecord(o, 'colors'));
 

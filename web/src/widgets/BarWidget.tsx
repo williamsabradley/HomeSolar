@@ -33,7 +33,7 @@ function bucketLabel(ms: number, size: BucketSize): string {
 export default function BarWidget({ def, range }: WidgetProps) {
   const o = def.options;
   const eff = resolveRange(range, o.range);
-  const meta = useTagMeta();
+  const meta = useTagMeta(def.tags);
   const { from, to } = rangeToMs(eff);
   const choice = optStr(o, 'bucket', 'auto');
   const size: BucketSize = choice === 'auto' ? autoBucket(to - from) : (choice as BucketSize);

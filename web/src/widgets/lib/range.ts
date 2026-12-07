@@ -11,8 +11,9 @@ const UNIT_MS: Record<string, number> = {
   y: 365 * 86_400_000,
 };
 
-const DURATION_RE = /^(\d+(?:\.\d+)?)(s|m|h|d|w|M|y)$/;
-const RELATIVE_RE = /^now(?:-(\d+(?:\.\d+)?)(s|m|h|d|w|M|y))?$/;
+const DURATION_RE = /^(\d+)(s|m|h|d|w|M|y)$/;
+// Integer counts only, matching the server's parser.
+const RELATIVE_RE = /^now(?:-(\d+)(s|m|h|d|w|M|y))?$/;
 
 /** Parse a duration such as '7d' or '15m' into ms (undefined when not a duration). */
 export function parseDuration(s: string): number | undefined {

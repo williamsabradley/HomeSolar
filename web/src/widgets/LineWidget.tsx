@@ -33,6 +33,8 @@ export default function LineWidget({ def, range, width }: WidgetProps) {
   const extentRef = useRef<TimeWindow | null>(null);
   const timer = useRef<ReturnType<typeof setTimeout>>();
   const chartRef = useRef<echarts.ECharts | null>(null);
+  // Legend on/off state survives option rebuilds (EChart applies options with notMerge).
+  const legendSel = useRef<Record<string, boolean>>({});
 
   const extent: TimeWindow | null = overview.data ? { from: overview.data.from, to: overview.data.to } : null;
   extentRef.current = extent;
@@ -49,6 +51,9 @@ export default function LineWidget({ def, range, width }: WidgetProps) {
 
   const onInit = useCallback((c: echarts.ECharts) => {
     chartRef.current = c;
+    c.on('legendselectchanged', (p: unknown) => {
+      legendSel.current = { ...(p as { selected: Record<string, boolean> }).selected };
+    });
     c.on('datazoom', () => {
       const ext = extentRef.current;
       if (!ext) return;
@@ -86,13 +91,14 @@ export default function LineWidget({ def, range, width }: WidgetProps) {
       optRecord(o, 'colors'),
     );
     const thresholds = parseThresholds(o.thresholds);
-    const primary = series[0]?.unit ?? '';
-    const rightUnit = series.find((s) => s.unit !== primary)?.unit;
+    // One y axis per distinct unit: the first unit on the left, the others on the right (offset).
+    const axisUnits = [...new Set(series.map((s) => s.unit))];
+    if (axisUnits.length === 0) axisUnits.push('');
     const units: Record<string, string> = {};
     const out: Record<string, unknown>[] = [];
     series.forEach((s, i) => {
       units[s.key] = s.unit;
-      const axis = s.unit === primary ? 0 : 1;
+      const axis = axisUnits.indexOf(s.unit);
       const color = colors[s.key];
       out.push({
         id: s.key,
@@ -131,20 +137,25 @@ export default function LineWidget({ def, range, width }: WidgetProps) {
     const ax = axisStyle();
     const yMin = optNum(o, 'y_min');
     const yMax = optNum(o, 'y_max');
-    const yAxis = [
-      { type: 'value', scale: yMin === undefined, min: yMin, max: yMax, ...ax, axisLabel: { ...ax.axisLabel, formatter: (v: number) => formatValue(v, primary) } },
-    ];
-    if (rightUnit !== undefined) {
-      yAxis.push({ type: 'value', scale: true, min: undefined, max: undefined, ...ax, splitLine: { ...ax.splitLine, show: false } as typeof ax.splitLine, axisLabel: { ...ax.axisLabel, formatter: (v: number) => formatValue(v, rightUnit) } });
-    }
+    const yAxis = axisUnits.map((u, i) => ({
+      type: 'value',
+      position: i === 0 ? 'left' : 'right',
+      offset: i > 1 ? (i - 1) * 56 : 0,
+      scale: i > 0 || yMin === undefined,
+      min: i === 0 ? yMin : undefined,
+      max: i === 0 ? yMax : undefined,
+      ...ax,
+      splitLine: { ...ax.splitLine, show: i === 0 },
+      axisLabel: { ...ax.axisLabel, formatter: (v: number) => formatValue(v, u) },
+    }));
     const z = zoomRef.current ?? zoom;
     const span = extent.to - extent.from || 1;
     const start = z ? Math.max(0, ((z.from - extent.from) / span) * 100) : 0;
     const end = z ? Math.min(100, ((z.to - extent.from) / span) * 100) : 100;
     return {
       animation: false,
-      grid: { left: 8, right: 12, top: 30, bottom: 44, containLabel: true },
-      legend: { ...legendBase(), data: series.map((s) => s.name) },
+      grid: { left: 8, right: 12 + Math.max(0, axisUnits.length - 2) * 56, top: 30, bottom: 44, containLabel: true },
+      legend: { ...legendBase(), data: series.map((s) => s.name), selected: legendSel.current },
       tooltip: { ...tooltipBase(), trigger: 'axis', formatter: timeTooltip(units, () => shown?.bucket_s ?? 0) },
       xAxis: { type: 'time', min: extent.from, max: extent.to, ...ax, splitLine: { show: false } },
       yAxis,

@@ -23,7 +23,7 @@ export default function HeatmapWidget({ def, range }: WidgetProps) {
   const key = def.tags[0];
   const layout = optStr(o, 'layout', 'hourday');
   const eff = resolveRange(range, o.range);
-  const meta = useTagMeta();
+  const meta = useTagMeta(def.tags);
   const { from, to } = rangeToMs(eff);
   const size = layout === 'calendar' ? 'day' : 'hour';
   const res = useSeries(key ? [key] : [], eff, pointsForBucket(to - from, size), { refreshMs: isLive(eff) ? 10 * 60_000 : undefined });
@@ -57,9 +57,11 @@ export default function HeatmapWidget({ def, range }: WidgetProps) {
     const tooltip = {
       ...tooltipBase(),
       formatter: (p: unknown) => {
-        const v = (p as { value: [string | number, string | number, number] }).value;
+        const v = (p as { value: (string | number)[] }).value;
+        // calendar points are [day, value]; hour×day points are [hour, day, value]
         const label = layout === 'calendar' ? String(v[0]) : `${v[1]} ${pad(Number(v[0]))}:00`;
-        return `${escapeHtml(label)}: <b>${escapeHtml(formatValue(v[2], unit))}</b>`;
+        const value = Number(layout === 'calendar' ? v[1] : v[2]);
+        return `${escapeHtml(label)}: <b>${escapeHtml(formatValue(value, unit))}</b>`;
       },
     };
     if (layout === 'calendar') {
