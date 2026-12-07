@@ -5,10 +5,12 @@ use std::collections::HashMap;
 use chrono::{DateTime, Timelike, Utc};
 use chrono_tz::Tz;
 use common::registers::Tag;
-use rand::Rng;
+use rand::rngs::StdRng;
+use rand::{Rng, SeedableRng};
 
 pub struct Simulator {
     tz: Tz,
+    rng: StdRng,
     last: Option<DateTime<Utc>>,
     day: Option<chrono::NaiveDate>,
     soc: f64,
@@ -20,9 +22,21 @@ pub struct Simulator {
 const PV_PEAK_W: f64 = 6600.0;
 const BAT_KWH: f64 = 10.0;
 const BAT_MAX_W: f64 = 3000.0;
+/// Battery reserve: discharging stops at this state of charge (%).
+const BAT_MIN_SOC: f64 = 10.0;
+/// Round-trip losses applied to the stored energy (not to the AC-side power balance).
+const BAT_EFF: f64 = 0.95;
+/// DC to AC conversion efficiency.
+pub const INV_EFF: f64 = 0.97;
 
 impl Simulator {
+    /// Simulator with a random seed.
     pub fn new(tz: Tz) -> Self {
+        Self::with_seed(tz, rand::random())
+    }
+
+    /// Deterministic simulator: the same seed and sequence of `step` times give the same output.
+    pub fn with_seed(tz: Tz, seed: u64) -> Self {
         let mut e = HashMap::new();
         for (k, life) in [
             ("gen", 8000.0),
@@ -38,6 +52,7 @@ impl Simulator {
         }
         Self {
             tz,
+            rng: StdRng::seed_from_u64(seed),
             last: None,
             day: None,
             soc: 55.0,
@@ -54,7 +69,7 @@ impl Simulator {
 
     /// Advance the simulation to `now` and return (tag_id, value) for every enabled tag it knows.
     pub fn step(&mut self, now: DateTime<Utc>, tags: &[Tag]) -> Vec<(i32, f64)> {
-        let mut rng = rand::thread_rng();
+        let rng = &mut self.rng;
         let local = now.with_timezone(&self.tz);
         let dt_h = self
             .last
@@ -81,7 +96,7 @@ impl Simulator {
         let pv1 = PV_PEAK_W * 0.52 * sun * self.cloud;
         let pv2 = PV_PEAK_W * 0.48 * sun * (self.cloud * 0.97);
         let pv = pv1 + pv2;
-        let ac = pv * 0.97;
+        let ac = pv * INV_EFF;
 
         let evening = if (17.0..22.0).contains(&hour) {
             1200.0
@@ -99,16 +114,24 @@ impl Simulator {
             0.0
         };
         let load = 350.0 + evening + morning + spike + rng.gen_range(0.0..120.0);
+        let v_l1 = 240.0 + rng.gen_range(-3.0..3.0);
+        let freq = 50.0 + rng.gen_range(-0.05..0.05);
 
         let surplus = ac - load;
         let (mut charge, mut discharge) = (0.0, 0.0);
         if surplus > 0.0 && self.soc < 100.0 {
-            charge = surplus.min(BAT_MAX_W);
-        } else if surplus < 0.0 && self.soc > 10.0 {
+            // Taper the charge rate above 90 % like a real BMS.
+            let taper = if self.soc > 90.0 {
+                ((100.0 - self.soc) / 10.0).max(0.1)
+            } else {
+                1.0
+            };
+            charge = surplus.min(BAT_MAX_W * taper);
+        } else if surplus < 0.0 && self.soc > BAT_MIN_SOC {
             discharge = (-surplus).min(BAT_MAX_W);
         }
-        self.soc =
-            (self.soc + (charge - discharge) * dt_h / 1000.0 / BAT_KWH * 100.0).clamp(0.0, 100.0);
+        let stored_kwh = (charge * BAT_EFF - discharge / BAT_EFF) * dt_h / 1000.0;
+        self.soc = (self.soc + stored_kwh / BAT_KWH * 100.0).clamp(0.0, 100.0);
         let grid = load - ac + charge - discharge; // + import, - export
         let (import, export) = (grid.max(0.0), (-grid).max(0.0));
 
@@ -121,7 +144,6 @@ impl Simulator {
         self.add("charge", charge * dt_h / 1000.0);
         self.add("discharge", discharge * dt_h / 1000.0);
 
-        let v_l1 = 240.0 + rng.gen_range(-3.0..3.0);
         let e = |k: &str, total: bool| {
             let v = self.e[k];
             ((if total { v.1 } else { v.0 }) * 10.0).floor() / 10.0
@@ -129,7 +151,7 @@ impl Simulator {
         let pv1_v = if sun > 0.0 { 360.0 + 40.0 * sun } else { 0.0 };
         let pv2_v = if sun > 0.0 { 350.0 + 38.0 * sun } else { 0.0 };
 
-        let mut value = |key: &str| -> Option<f64> {
+        let value = |key: &str| -> Option<f64> {
             Some(match key {
                 "inverter_status" => {
                     if sun > 0.0 || discharge > 0.0 {
@@ -168,7 +190,7 @@ impl Simulator {
                 "pv1_energy_total" => e("pv1", true),
                 "pv2_energy_total" => e("pv2", true),
                 "pv_energy_total" => e("pv1", true) + e("pv2", true),
-                "grid_frequency" => 50.0 + rng.gen_range(-0.05..0.05),
+                "grid_frequency" => freq,
                 "l1_voltage" => v_l1,
                 "l2_voltage" | "l3_voltage" | "l2_current" | "l3_current" | "l2_power"
                 | "l3_power" => 0.0,
@@ -211,5 +233,146 @@ impl Simulator {
         tags.iter()
             .filter_map(|t| value(&t.key).map(|v| (t.id, (v * 1000.0).round() / 1000.0)))
             .collect()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::TimeZone;
+    use common::registers::RegisterFile;
+
+    fn catalog() -> Vec<Tag> {
+        let f = RegisterFile::load(concat!(env!("CARGO_MANIFEST_DIR"), "/../../registers.yaml"))
+            .unwrap();
+        f.registers
+            .into_iter()
+            .enumerate()
+            .map(|(i, r)| Tag {
+                id: i as i32 + 1,
+                key: r.key,
+                name: r.name,
+                grp: r.grp,
+                address: r.address as i32,
+                fc: r.fc as i16,
+                dtype: r.dtype.as_str().into(),
+                scale: r.scale,
+                unit: r.unit,
+                kind: r.kind,
+                enabled: true,
+                verified: r.verified,
+                description: r.description,
+                source: "modbus".into(),
+                expression: None,
+            })
+            .collect()
+    }
+
+    type Step = (DateTime<Utc>, HashMap<String, f64>);
+
+    /// Run `hours` of 1-minute steps starting at `start`, returning each step's values by key.
+    fn run(seed: u64, tz: Tz, start: DateTime<Utc>, hours: i64) -> Vec<Step> {
+        let tags = catalog();
+        let keys: HashMap<i32, String> = tags.iter().map(|t| (t.id, t.key.clone())).collect();
+        let mut sim = Simulator::with_seed(tz, seed);
+        (0..hours * 60)
+            .map(|m| {
+                let now = start + chrono::Duration::minutes(m);
+                let v = sim.step(now, &tags);
+                (now, v.into_iter().map(|(id, x)| (keys[&id].clone(), x)).collect())
+            })
+            .collect()
+    }
+
+    #[test]
+    fn deterministic_with_seed() {
+        let start = Utc.with_ymd_and_hms(2026, 3, 1, 0, 0, 0).unwrap();
+        let a = run(42, chrono_tz::UTC, start, 12);
+        let b = run(42, chrono_tz::UTC, start, 12);
+        let c = run(43, chrono_tz::UTC, start, 12);
+        assert_eq!(a, b);
+        assert_ne!(a, c);
+    }
+
+    #[test]
+    fn covers_catalog() {
+        let tags = catalog();
+        let mut sim = Simulator::with_seed(chrono_tz::UTC, 1);
+        let v = sim.step(Utc::now(), &tags);
+        assert_eq!(v.len(), tags.len(), "simulator should produce every catalog tag");
+    }
+
+    #[test]
+    fn energy_balance_and_bounds() {
+        let start = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
+        for (now, v) in run(7, chrono_tz::Australia::Perth, start, 48) {
+            let supply = v["ac_power"] + v["grid_import_power"] + v["battery_discharge_power"];
+            let demand = v["load_power"] + v["grid_export_power"] + v["battery_charge_power"];
+            assert!((supply - demand).abs() < 0.01, "{now}: {supply} vs {demand}");
+            assert!((v["ac_power"] - v["pv_power"] * INV_EFF).abs() < 0.01);
+            assert!((v["pv_power"] - v["pv1_power"] - v["pv2_power"]).abs() < 0.01);
+            assert!((0.0..=100.0).contains(&v["battery_soc"]));
+            // Never import and export, or charge and discharge, at the same time.
+            assert!(v["grid_import_power"] == 0.0 || v["grid_export_power"] == 0.0);
+            assert!(v["battery_charge_power"] == 0.0 || v["battery_discharge_power"] == 0.0);
+            assert!(v.values().all(|x| x.is_finite() && *x >= 0.0), "{now}: {v:?}");
+        }
+    }
+
+    #[test]
+    fn counters_monotonic_and_daily_reset_at_local_midnight() {
+        let tz = chrono_tz::Australia::Perth; // UTC+8: local midnight is 16:00 UTC
+        let start = Utc.with_ymd_and_hms(2026, 1, 10, 0, 0, 0).unwrap();
+        let steps = run(3, tz, start, 72);
+        let totals = [
+            "gen_total",
+            "import_total",
+            "export_total",
+            "charge_total",
+            "discharge_total",
+            "load_total",
+            "pv1_energy_total",
+            "pv2_energy_total",
+            "pv_energy_total",
+        ];
+        let dailies = [
+            "gen_today",
+            "import_today",
+            "export_today",
+            "charge_today",
+            "discharge_today",
+            "load_today",
+            "pv1_energy_today",
+            "pv2_energy_today",
+        ];
+        let mut resets = 0;
+        for w in steps.windows(2) {
+            let ((t0, a), (t, b)) = (&w[0], &w[1]);
+            for k in totals {
+                assert!(b[k] >= a[k], "{k} went backwards at {t}");
+            }
+            let local = t.with_timezone(&tz);
+            let new_day = local.date_naive() != t0.with_timezone(&tz).date_naive();
+            for k in dailies {
+                if new_day {
+                    assert!(b[k] <= 0.1, "{k} not reset at local midnight {local}");
+                } else {
+                    assert!(b[k] >= a[k], "{k} went backwards at {local}");
+                }
+            }
+            if new_day {
+                resets += 1;
+                assert_eq!((local.hour(), local.minute()), (0, 0));
+            }
+        }
+        assert_eq!(resets, 3);
+        // A complete local day (11 Jan, Perth) accumulates sensible, balanced energy.
+        let last_minute = Utc.with_ymd_and_hms(2026, 1, 11, 15, 59, 0).unwrap();
+        let d = &steps.iter().find(|(t, _)| *t == last_minute).unwrap().1;
+        assert!((15.0..60.0).contains(&d["gen_today"]), "{d:?}");
+        assert!((5.0..40.0).contains(&d["load_today"]), "{d:?}");
+        let supply = d["gen_today"] + d["import_today"] + d["discharge_today"];
+        let demand = d["load_today"] + d["export_today"] + d["charge_today"];
+        assert!((supply - demand).abs() < 0.5, "{supply} vs {demand}");
     }
 }

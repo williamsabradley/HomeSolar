@@ -1,0 +1,201 @@
+//! One poll cycle: picks the data source (simulator or inverter), manages the single Modbus
+//! connection with exponential reconnect backoff, applies the sanity filter and tracks the
+//! counters reported in `collector_status`.
+use std::time::{Duration, Instant};
+
+use chrono::{DateTime, Utc};
+use chrono_tz::Tz;
+use common::registers::Tag;
+
+use crate::modbus::{self, Backoff, BlockError, Client};
+use crate::sanity;
+use crate::simulator::Simulator;
+
+/// Where to read from. A change of any field drops the connection and resets state.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Target {
+    pub simulator: bool,
+    pub host: String,
+    pub port: u16,
+    pub unit_id: u8,
+    pub opts: modbus::Options,
+}
+
+/// Outcome of a single poll.
+#[derive(Debug, Default)]
+pub struct Poll {
+    /// Valid (tag_id, value) pairs to store. Empty when the poll failed entirely.
+    pub values: Vec<(i32, f64)>,
+    /// Blocks skipped this poll (Modbus exceptions).
+    pub errors: Vec<BlockError>,
+    /// Set when no data could be read at all.
+    pub error: Option<String>,
+    /// Samples dropped by the sanity filter (sentinels, backwards counters).
+    pub discarded: usize,
+}
+
+pub struct Poller {
+    sim: Simulator,
+    client: Option<Client>,
+    target: Option<Target>,
+    backoff: Backoff,
+    retry_at: Option<Instant>,
+    filter: sanity::Filter,
+    ever_connected: bool,
+    /// Successful re-connections after the connection was lost.
+    pub reconnects: u64,
+    /// Polls in a row that produced no data.
+    pub consecutive_failures: u64,
+}
+
+impl Poller {
+    pub fn new(tz: Tz) -> Self {
+        Self::with_parts(Simulator::new(tz), Backoff::default())
+    }
+
+    pub fn with_parts(sim: Simulator, backoff: Backoff) -> Self {
+        Self {
+            sim,
+            client: None,
+            target: None,
+            backoff,
+            retry_at: None,
+            filter: sanity::Filter::new(),
+            ever_connected: false,
+            reconnects: 0,
+            consecutive_failures: 0,
+        }
+    }
+
+    /// True while a Modbus connection is open (or the simulator is in use).
+    pub fn connected(&self) -> bool {
+        match &self.target {
+            Some(t) if t.simulator => true,
+            Some(_) => self.client.is_some(),
+            None => false,
+        }
+    }
+
+    fn drop_client(&mut self) {
+        if self.client.take().is_some() {
+            tracing::info!("modbus connection dropped");
+        }
+    }
+
+    fn schedule_retry(&mut self) -> Duration {
+        let d = self.backoff.fail();
+        self.retry_at = Some(Instant::now() + d);
+        d
+    }
+
+    /// Run one poll of `tags` (non-virtual, enabled) against `target`.
+    pub async fn poll(&mut self, target: &Target, now: DateTime<Utc>, tags: &[Tag]) -> Poll {
+        if self.target.as_ref() != Some(target) {
+            if self.target.is_some() {
+                tracing::info!(?target, "collector target changed");
+            }
+            self.drop_client();
+            self.backoff.reset();
+            self.retry_at = None;
+            self.filter.reset();
+            self.ever_connected = false;
+            self.target = Some(target.clone());
+        }
+        let mut poll = self.read(target, now, tags).await;
+        let before = poll.values.len();
+        self.filter.apply(tags, &mut poll.values);
+        poll.discarded += before - poll.values.len();
+        if poll.values.is_empty() && poll.error.is_none() && !tags.is_empty() {
+            poll.error = Some(if poll.errors.is_empty() {
+                "no valid values".to_string()
+            } else {
+                format!(
+                    "all {} blocks failed: {}",
+                    poll.errors.len(),
+                    poll.errors[0].error
+                )
+            });
+        }
+        if poll.error.is_some() {
+            poll.values.clear();
+            self.consecutive_failures += 1;
+        } else {
+            self.consecutive_failures = 0;
+        }
+        poll
+    }
+
+    async fn read(&mut self, target: &Target, now: DateTime<Utc>, tags: &[Tag]) -> Poll {
+        if target.simulator {
+            return Poll {
+                values: self.sim.step(now, tags),
+                ..Poll::default()
+            };
+        }
+        if target.host.is_empty() {
+            return Poll {
+                error: Some("no inverter host configured".into()),
+                ..Poll::default()
+            };
+        }
+        if self.client.is_none() {
+            if let Some(at) = self.retry_at {
+                let now = Instant::now();
+                if now < at {
+                    let left = at - now;
+                    return Poll {
+                        error: Some(format!(
+                            "not connected; retrying in {:.0}s",
+                            left.as_secs_f64().ceil()
+                        )),
+                        ..Poll::default()
+                    };
+                }
+            }
+            match Client::connect(&target.host, target.port, target.unit_id, target.opts).await {
+                Ok(c) => {
+                    if self.ever_connected {
+                        self.reconnects += 1;
+                    }
+                    self.ever_connected = true;
+                    self.retry_at = None;
+                    self.client = Some(c);
+                }
+                Err(e) => {
+                    let d = self.schedule_retry();
+                    tracing::warn!("modbus connect failed (retry in {d:?}): {e:#}");
+                    return Poll {
+                        error: Some(format!("connect failed: {e:#}")),
+                        ..Poll::default()
+                    };
+                }
+            }
+        }
+        let client = self.client.as_mut().expect("connected above");
+        match client.read_tags(tags).await {
+            Ok(o) => {
+                // Only a successful read proves the link healthy; a dongle that accepts TCP but
+                // never answers keeps backing off.
+                self.backoff.reset();
+                for e in &o.errors {
+                    tracing::debug!("block {} failed: {}", e.block, e.error);
+                }
+                Poll {
+                    values: o.values,
+                    errors: o.errors,
+                    error: None,
+                    discarded: o.invalid,
+                }
+            }
+            Err(e) => {
+                self.drop_client();
+                let d = self.schedule_retry();
+                tracing::warn!("modbus read failed, reconnecting in {d:?}: {e:#}");
+                Poll {
+                    error: Some(format!("{e:#}")),
+                    ..Poll::default()
+                }
+            }
+        }
+    }
+}
