@@ -61,10 +61,9 @@ fn bad(msg: impl Into<String>) -> AppError {
 }
 
 async fn load_settings(pool: &PgPool) -> AppResult<DayNightSettings> {
+    // PUT validates what is stored, so a read error is a real (DB) error, not a fallback case.
     Ok(settings::get::<DayNightSettings>(pool, SETTINGS_KEY)
-        .await
-        .ok()
-        .flatten()
+        .await?
         .unwrap_or_default())
 }
 
@@ -199,7 +198,8 @@ pub struct Report {
 }
 
 /// Default range per period: the last 30 days, 12 weeks or 12 months (including the current
-/// one). An explicit `from` is floored to the start of its local period.
+/// one), starting at a local period boundary. An explicit `from` is used as is, so the first
+/// row then covers only the part of its period inside the range.
 fn report_range(
     q: &ReportQuery,
     tz: Tz,
@@ -226,7 +226,7 @@ fn report_range(
             };
             dn::local_midnight(tz, first)
         }
-        Some(s) => dn::period_start(parse_time(s, now)?, tz, p),
+        Some(s) => parse_time(s, now)?,
     };
     if to <= from {
         return Err(bad("to must be after from"));
@@ -502,6 +502,6 @@ mod tests {
             to: None,
         };
         let (_, f, _) = report_range(&q2, tz, now).unwrap();
-        assert_eq!(f.to_rfc3339(), "2026-12-04T16:00:00+00:00");
+        assert_eq!(f.to_rfc3339(), "2026-12-05T12:00:00+00:00");
     }
 }

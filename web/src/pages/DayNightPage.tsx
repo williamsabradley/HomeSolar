@@ -144,7 +144,7 @@ function ThresholdEditor({ value, onSaved }: { value: number; onSaved: () => voi
   const submit = (e: FormEvent) => {
     e.preventDefault();
     const n = Number(v);
-    if (!Number.isFinite(n)) return setMsg('Enter a number');
+    if (v.trim() === '' || !Number.isFinite(n) || n < 0) return setMsg('Enter a number of watts (0 or more)');
     dayNightApi
       .saveSettings({ pv_threshold_w: n })
       .then(() => {

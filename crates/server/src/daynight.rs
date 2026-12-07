@@ -149,17 +149,24 @@ pub fn period_label(d: NaiveDate, p: Period) -> String {
     }
 }
 
-/// Linear-interpolated percentile (`q` in 0..=1) of unsorted values.
-pub fn percentile(values: &[f64], q: f64) -> Option<f64> {
-    if values.is_empty() {
+/// Time-weighted percentile (`q` in 0..=1) of `(value, weight)` pairs: the smallest value at
+/// which the cumulative weight reaches `q` of the total (so a short partial bucket counts less).
+pub fn percentile(values: &[(f64, f64)], q: f64) -> Option<f64> {
+    let total: f64 = values.iter().map(|v| v.1.max(0.0)).sum();
+    if values.is_empty() || total <= 0.0 {
         return None;
     }
-    let mut v: Vec<f64> = values.to_vec();
-    v.sort_by(|a, b| a.total_cmp(b));
-    let pos = q.clamp(0.0, 1.0) * (v.len() - 1) as f64;
-    let lo = pos.floor() as usize;
-    let hi = pos.ceil() as usize;
-    Some(v[lo] + (v[hi] - v[lo]) * (pos - lo as f64))
+    let mut v: Vec<(f64, f64)> = values.to_vec();
+    v.sort_by(|a, b| a.0.total_cmp(&b.0));
+    let target = q.clamp(0.0, 1.0) * total;
+    let mut cum = 0.0;
+    for (x, w) in &v {
+        cum += w.max(0.0);
+        if cum >= target - 1e-9 * total && cum > 0.0 {
+            return Some(*x);
+        }
+    }
+    v.last().map(|x| x.0)
 }
 
 const WS_PER_KWH: f64 = 3.6e6;
@@ -176,7 +183,8 @@ pub struct Agg {
     pub day_s: f64,
     pub night_s: f64,
     pub peak_night_w: Option<f64>,
-    pub night_loads: Vec<f64>,
+    /// (night bucket load W, duration s), for the base-load percentile.
+    pub night_loads: Vec<(f64, f64)>,
 }
 
 impl Agg {
@@ -190,7 +198,7 @@ impl Agg {
             self.night_import += d.import * dur_s;
             self.night_s += dur_s;
             self.peak_night_w = Some(self.peak_night_w.map_or(d.load, |p| p.max(d.load)));
-            self.night_loads.push(d.load);
+            self.night_loads.push((d.load, dur_s));
         }
         self.solar += d.solar * dur_s;
         self.export += d.export * dur_s;
@@ -526,8 +534,8 @@ mod tests {
         assert_eq!(s.night_hours, 1.0);
         assert_eq!(s.avg_night_w, Some(390.0));
         assert_eq!(s.peak_night_w, Some(400.0));
-        // p10 of 6×300 + 54×400 interpolates between index 5 (300) and 6 (400).
-        assert_eq!(s.base_load_w, Some(round(300.0 + 100.0 * 0.9, 1)));
+        // p10 of 6×300 + 54×400 (equal durations): 6 of 60 minutes are at 300 W.
+        assert_eq!(s.base_load_w, Some(300.0));
         // Empty: optional fields are null.
         let e = Agg::default().stats();
         assert!(e.avg_night_w.is_none() && e.solar_fraction_pct.is_none());
@@ -537,9 +545,16 @@ mod tests {
     #[test]
     fn percentiles() {
         assert_eq!(percentile(&[], 0.1), None);
-        assert_eq!(percentile(&[5.0], 0.1), Some(5.0));
-        assert_eq!(percentile(&[4.0, 1.0, 3.0, 2.0, 5.0], 0.5), Some(3.0));
-        assert_eq!(percentile(&[1.0, 2.0], 0.1), Some(1.1));
+        assert_eq!(percentile(&[(5.0, 60.0)], 0.1), Some(5.0));
+        let eq = [4.0, 1.0, 3.0, 2.0, 5.0].map(|v| (v, 60.0));
+        assert_eq!(percentile(&eq, 0.5), Some(3.0));
+        assert_eq!(percentile(&eq, 0.1), Some(1.0));
+        // A short (partial) bucket barely counts.
+        assert_eq!(
+            percentile(&[(1.0, 1.0), (2.0, 60.0), (3.0, 60.0)], 0.1),
+            Some(2.0)
+        );
+        assert_eq!(percentile(&[(1.0, 0.0)], 0.1), None);
     }
 
     #[test]
