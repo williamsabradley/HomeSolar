@@ -178,7 +178,7 @@ export default function EventsRules() {
         />
       )}
       <div className="ev-table-wrap">
-        <table className="ev-table">
+        <table className="ev-table ev-cards">
           <thead>
             <tr>
               <th>Rule</th>
@@ -192,16 +192,20 @@ export default function EventsRules() {
           <tbody>
             {list.map((r, i) => (
               <tr key={r.id || i} className={r.enabled ? undefined : 'ev-off'}>
-                <td>
+                <td className="ev-msg">
                   {tagName(r.tag)} <code>{r.op}</code> {r.value}
                   {unit(r.tag) && ` ${unit(r.tag)}`}
                 </td>
-                <td className="ev-nowrap">{r.for_s} s</td>
-                <td>
+                <td className="ev-nowrap" data-label="For">
+                  {r.for_s} s
+                </td>
+                <td data-label="Severity">
                   <SeverityChip severity={r.severity} />
                 </td>
-                <td className="ev-msg">{r.message || <span className="muted">(generated)</span>}</td>
-                <td>
+                <td className="ev-msg" data-label="Message">
+                  {r.message || <span className="muted">(generated)</span>}
+                </td>
+                <td data-label="Enabled">
                   <input type="checkbox" checked={r.enabled} onChange={() => toggle(i)} aria-label="Enabled" />
                 </td>
                 <td className="ev-nowrap">

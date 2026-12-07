@@ -130,7 +130,7 @@ export default function EventsHistory() {
           ))}
         </select>
         <input type="datetime-local" value={from} onChange={(e) => filter(setFrom)(e.target.value)} aria-label="From" title="From" />
-        <span className="muted">to</span>
+        <span className="muted ev-to">to</span>
         <input type="datetime-local" value={to} onChange={(e) => filter(setTo)(e.target.value)} aria-label="To" title="To" />
         <input type="search" placeholder="Search…" value={search} onChange={(e) => setSearch(e.target.value)} aria-label="Search" />
         <label className="ev-inline">
@@ -142,7 +142,7 @@ export default function EventsHistory() {
       </div>
       {(error || err) && <p className="error">{error ?? err}</p>}
       <div className="ev-table-wrap">
-        <table className="ev-table">
+        <table className="ev-table ev-cards">
           <thead>
             <tr>
               <th>Time</th>
@@ -156,15 +156,19 @@ export default function EventsHistory() {
           <tbody>
             {events.map((e) => (
               <tr key={e.id}>
-                <td className="ev-nowrap" title={new Date(e.ts).toLocaleString()}>
+                <td className="ev-nowrap" data-label="Time" title={new Date(e.ts).toLocaleString()}>
                   {fmtTime(e.ts)}
                 </td>
-                <td>
+                <td data-label="Severity">
                   <SeverityChip severity={e.severity} />
                 </td>
-                <td className="ev-nowrap">{kindLabel(e.kind)}</td>
+                <td className="ev-nowrap" data-label="Kind">
+                  {kindLabel(e.kind)}
+                </td>
                 <td className="ev-msg">{e.message}</td>
-                <td className="ev-nowrap">{stateCell(e)}</td>
+                <td className="ev-nowrap" data-label="State">
+                  {stateCell(e)}
+                </td>
                 <td className="ev-nowrap">
                   {e.acknowledged_at ? (
                     <span className="muted" title={new Date(e.acknowledged_at).toLocaleString()}>

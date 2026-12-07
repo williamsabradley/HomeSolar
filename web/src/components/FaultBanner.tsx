@@ -3,25 +3,8 @@
 import { useEffect, useState } from 'react';
 import { Link } from 'react-router-dom';
 import { useAsync } from '../api/hooks';
+import '../pages/Events.css';
 import { bannerEvents, errMsg, eventsApi, EVENTS_CHANGED, fmtTime, notifyEventsChanged } from '../pages/EventsApi';
-
-const CSS = `
-.fault-banner { display: flex; flex-wrap: wrap; align-items: center; gap: 0.5rem 0.75rem; margin: -0.25rem 0 1rem; padding: 0.55rem 0.8rem; border-radius: 8px; border: 1px solid; }
-.fault-banner.fault { background: rgba(248, 81, 73, 0.14); border-color: var(--danger); }
-.fault-banner.warning { background: rgba(210, 153, 34, 0.14); border-color: var(--warn); }
-.fault-banner .fb-icon { font-weight: 700; }
-.fault-banner.fault .fb-icon { color: var(--danger); }
-.fault-banner.warning .fb-icon { color: var(--warn); }
-.fault-banner .fb-text { flex: 1 1 14rem; min-width: 0; overflow-wrap: anywhere; }
-.fault-banner .fb-time { color: var(--muted); font-size: 0.85rem; white-space: nowrap; }
-.fault-banner .fb-actions { display: flex; gap: 0.5rem; align-items: center; }
-.fault-banner .fb-actions a { white-space: nowrap; }
-.fault-banner button { padding: 0.25rem 0.7rem; }
-@media (max-width: 800px) {
-  .fault-banner { margin-top: 0; }
-  .fault-banner .fb-actions { width: 100%; justify-content: flex-end; }
-}
-`;
 
 export default function FaultBanner() {
   const { data, reload, setData } = useAsync(() => eventsApi.active(), [], 30_000);
@@ -54,7 +37,6 @@ export default function FaultBanner() {
 
   return (
     <div className={`fault-banner ${top.severity}`} role="alert">
-      <style>{CSS}</style>
       <span className="fb-icon">{top.severity === 'fault' ? '⛔ Fault' : '⚠ Warning'}</span>
       <span className="fb-text">
         {top.message}

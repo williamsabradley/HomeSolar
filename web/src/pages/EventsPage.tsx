@@ -15,49 +15,7 @@ import {
 } from './EventsApi';
 import EventsHistory, { SeverityChip } from './EventsHistory';
 import EventsRules from './EventsRules';
-
-const CSS = `
-.ev-page { display: flex; flex-direction: column; gap: 1rem; }
-.ev-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 0.5rem; margin-bottom: 0.75rem; }
-.ev-head h2 { margin: 0; }
-.ev-tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.75rem; }
-.ev-tile { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; padding: 0.7rem 0.9rem; }
-.ev-tile .n { font-size: 1.5rem; font-weight: 600; }
-.ev-tile .l { color: var(--muted); font-size: 0.85rem; }
-.ev-sev { display: inline-block; padding: 0.05rem 0.5rem; border-radius: 999px; font-size: 0.8rem; border: 1px solid var(--border); text-transform: capitalize; }
-.ev-sev.ev-fault { color: var(--danger); border-color: var(--danger); }
-.ev-sev.ev-warning { color: var(--warn); border-color: var(--warn); }
-.ev-sev.ev-info { color: var(--grid); border-color: var(--grid); }
-.ev-chips { display: inline-flex; gap: 0.3rem; }
-.ev-chip { padding: 0.25rem 0.7rem; border-radius: 999px; text-transform: capitalize; }
-.ev-chip.on.ev-fault { border-color: var(--danger); color: var(--danger); }
-.ev-chip.on.ev-warning { border-color: var(--warn); color: var(--warn); }
-.ev-chip.on.ev-info { border-color: var(--grid); color: var(--grid); }
-.ev-active-list { display: flex; flex-direction: column; gap: 0.5rem; }
-.ev-alert { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem 0.75rem; padding: 0.55rem 0.7rem; border: 1px solid var(--border); border-left-width: 4px; border-radius: 8px; background: var(--panel-2); }
-.ev-alert.ev-fault { border-left-color: var(--danger); }
-.ev-alert.ev-warning { border-left-color: var(--warn); }
-.ev-alert.ev-info { border-left-color: var(--grid); }
-.ev-alert .msg { flex: 1 1 16rem; min-width: 0; overflow-wrap: anywhere; }
-.ev-alert .meta { color: var(--muted); font-size: 0.85rem; }
-.ev-active { color: var(--warn); }
-.ev-table-wrap { overflow-x: auto; }
-.ev-table td { vertical-align: top; }
-.ev-msg { min-width: 14rem; overflow-wrap: anywhere; }
-.ev-nowrap { white-space: nowrap; }
-.ev-off { opacity: 0.55; }
-.ev-inline { flex-direction: row; align-items: center; gap: 0.35rem; }
-.ev-pager { margin: 0.75rem 0 0; }
-.ev-rule-form { display: flex; flex-direction: column; gap: 0.5rem; margin-bottom: 1rem; padding: 0.75rem; border: 1px solid var(--border); border-radius: 8px; }
-.ev-rule-fields { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 0.75rem; align-items: end; }
-.ev-rule-fields .ev-rule-msg { grid-column: span 2; }
-.ev-hint { margin: 0; font-size: 0.85rem; }
-.ev-chart { height: 220px; }
-@media (max-width: 800px) {
-  .ev-rule-fields .ev-rule-msg { grid-column: auto; }
-  .ev-filters input[type='datetime-local'] { flex: 1 1 11rem; }
-}
-`;
+import './Events.css';
 
 function ActiveAlerts({ events, onAck, onAckAll }: { events: EventRow[]; onAck: (id: number) => void; onAckAll: () => void }) {
   const unacked = events.filter((e) => !e.acknowledged_at).length;
@@ -102,7 +60,7 @@ function Timeline({ days }: { days: DayCounts[] }) {
     () => ({
       grid: { left: 36, right: 12, top: 32, bottom: 28 },
       legend: { top: 0, textStyle: { color: '#8b98a5' } },
-      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' }, confine: true },
       xAxis: {
         type: 'category',
         data: days.map((d) => d.date.slice(5)),
@@ -176,7 +134,6 @@ export default function EventsPage() {
   const s = summary.data;
   return (
     <div className="page ev-page">
-      <style>{CSS}</style>
       <h1 style={{ margin: 0 }}>Events</h1>
       {s && (
         <div className="ev-tiles">
