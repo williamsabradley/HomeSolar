@@ -1,4 +1,5 @@
-//! Unit 3 (resolution tiers). Foundation: bucketed series straight from raw `samples`.
+//! Unit 3 (resolution tiers): `/series` reads the finest sensible tier (raw samples or a
+//! continuous aggregate, see `tiering.rs`) and re-buckets it to at most `points` points.
 use axum::{
     extract::{Query, State},
     routing::get,
@@ -7,7 +8,10 @@ use axum::{
 use serde::{Deserialize, Serialize};
 
 use super::util::{parse_time, resolve_tags};
+use crate::tiering::{self, Tier};
 use crate::{AppError, AppResult, AppState};
+
+const DAY: i64 = 86_400;
 
 #[derive(Deserialize)]
 pub struct SeriesQuery {
@@ -17,6 +21,8 @@ pub struct SeriesQuery {
     pub to: Option<String>,
     /// Target max points per series (default 1000).
     pub points: Option<u32>,
+    /// Force a tier: raw | 1m | 15m | 1h | 1d (default: automatic).
+    pub tier: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -25,7 +31,8 @@ pub struct Series {
     pub key: String,
     pub name: String,
     pub unit: String,
-    /// [ts_ms, avg, min, max]
+    /// [ts_ms, avg, min, max]; for counter/daily/state tags the avg slot holds the bucket's
+    /// last value instead of the mean.
     pub points: Vec<(i64, f64, f64, f64)>,
 }
 
@@ -49,43 +56,114 @@ async fn series(
     if to <= from {
         return Err(AppError::BadRequest("to must be after from".into()));
     }
+    let forced = match q.tier.as_deref().map(str::trim) {
+        None | Some("") | Some("auto") => None,
+        Some(s) => Some(
+            Tier::parse(s).ok_or_else(|| AppError::BadRequest(format!("unknown tier {s:?}")))?,
+        ),
+    };
     let points = q.points.unwrap_or(1000).clamp(10, 20000) as i64;
     let tags = resolve_tags(&st.pool, &q.tags).await?;
-    let bucket_s = ((to - from).num_seconds() / points).max(1);
+    let span_s = (to - from).num_seconds().max(1);
+    let from_ms = from.timestamp_millis();
+
+    let mut plan = tiering::plan(span_s, points, forced);
+    // Automatic choice: if old data was rolled out of the chosen tier, use a coarser one.
+    if forced.is_none() && plan.tier != Tier::D1 {
+        let base = tiering::oldest(&st.pool, plan.tier).await?;
+        if base.map_or(true, |b| b > from_ms) {
+            let mut oldest = vec![(plan.tier, base)];
+            for t in Tier::ALL.into_iter().filter(|t| *t > plan.tier) {
+                oldest.push((t, tiering::oldest(&st.pool, t).await?));
+            }
+            let t = tiering::fallback_tier(plan.tier, from_ms, &oldest);
+            if t != plan.tier {
+                plan = tiering::with_tier(plan, t);
+            }
+        }
+    }
+
+    // Day-sized output buckets are aligned to local midnight (TZ). The aggregates are UTC
+    // aligned, so for the 1d tier read hourly rows while they still cover the range.
+    let day_sized = plan.bucket_s >= DAY;
+    let mut source = plan.tier;
+    if day_sized && source == Tier::D1 {
+        let h = tiering::oldest(&st.pool, Tier::H1).await?;
+        let d = tiering::oldest(&st.pool, Tier::D1).await?;
+        if let Some(h) = h {
+            if h <= from_ms || d.map_or(true, |d| h < d + DAY * 1000) {
+                source = Tier::H1;
+            }
+        }
+    }
+    let tz = if day_sized {
+        st.cfg.timezone.name()
+    } else {
+        "UTC"
+    };
+
     let ids: Vec<i32> = tags.iter().map(|t| t.id).collect();
-    let rows: Vec<(i32, chrono::DateTime<chrono::Utc>, f64, f64, f64)> = sqlx::query_as(
-        "SELECT tag_id, time_bucket(make_interval(secs => $4), ts) AS b, avg(value), min(value), max(value)
-         FROM samples WHERE tag_id = ANY($1) AND ts >= $2 AND ts < $3 GROUP BY 1, 2 ORDER BY 1, 2",
-    )
-    .bind(&ids)
-    .bind(from)
-    .bind(to)
-    .bind(bucket_s as f64)
-    .fetch_all(&st.pool)
-    .await?;
+    let (table, col) = source.table();
+    let (aggs, lower, lower_op) = if source == Tier::Raw {
+        (
+            "avg(value), min(value), max(value), last(value, ts)",
+            from,
+            ">=",
+        )
+    } else {
+        // Include the source bucket that straddles `from`.
+        (
+            "(sum(avg * count) / sum(count))::float8, min(min), max(max), last(last, bucket)",
+            from - chrono::Duration::seconds(source.bucket_s()),
+            ">",
+        )
+    };
+    let sql = format!(
+        "SELECT tag_id, time_bucket(make_interval(secs => $4), {col}, $5) AS b, {aggs}
+         FROM {table} WHERE tag_id = ANY($1) AND {col} {lower_op} $2 AND {col} < $3
+         GROUP BY 1, 2 ORDER BY 1, 2"
+    );
+    let rows: Vec<(i32, chrono::DateTime<chrono::Utc>, f64, f64, f64, f64)> =
+        sqlx::query_as(&sql)
+            .bind(&ids)
+            .bind(lower)
+            .bind(to)
+            .bind(plan.bucket_s as f64)
+            .bind(tz)
+            .fetch_all(&st.pool)
+            .await?;
     let series = tags
         .into_iter()
-        .map(|t| Series {
-            points: rows
-                .iter()
-                .filter(|r| r.0 == t.id)
-                .map(|r| (r.1.timestamp_millis(), r.2, r.3, r.4))
-                .collect(),
-            tag_id: t.id,
-            key: t.key,
-            name: t.name,
-            unit: t.unit,
+        .map(|t| {
+            let last = tiering::uses_last(&t.kind);
+            Series {
+                points: rows
+                    .iter()
+                    .filter(|r| r.0 == t.id)
+                    .map(|r| (r.1.timestamp_millis(), if last { r.5 } else { r.2 }, r.3, r.4))
+                    .collect(),
+                tag_id: t.id,
+                key: t.key,
+                name: t.name,
+                unit: t.unit,
+            }
         })
         .collect();
     Ok(Json(SeriesResponse {
-        tier: "raw".into(),
-        bucket_s,
-        from: from.timestamp_millis(),
+        tier: plan.tier.name().into(),
+        bucket_s: plan.bucket_s,
+        from: from_ms,
         to: to.timestamp_millis(),
         series,
     }))
 }
 
+async fn tiers(State(st): State<AppState>) -> AppResult<Json<Vec<tiering::TierInfo>>> {
+    Ok(Json(tiering::extents(&st.pool).await?))
+}
+
 pub fn router() -> Router<AppState> {
-    Router::new().route("/series", get(series))
+    Router::new()
+        .route("/series", get(series))
+        .route("/series/tiers", get(tiers))
 }

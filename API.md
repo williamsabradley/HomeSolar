@@ -45,9 +45,15 @@ Tags can be given by id or by key.
   port 1..65535, unit_id 1..247, poll_interval_s 1..3600. A bad shape gives 400.
 
 **Unit 3: resolution tiers** (`routes/series.rs`, `tiering.rs`, `db/migrations/0103_*.sql`)
-- `/series` behaves as above, with tier chosen automatically from raw/1m/15m/1h/1d (`tier` query param forces one).
-- Continuous aggregates are named `samples_1m`, `samples_15m`, `samples_1h` and `samples_1d`, with columns `(bucket, tag_id, avg, min, max, last, count)`.
-- `GET /series/tiers` returns `[{tier,bucket_s,oldest,newest}]`.
+- `GET /series?tags&from&to&points&tier`: `points` defaults to 1000 (clamped 10..20000), `from` to `now-24h`, `to` to `now`. Response as above; no series has more than `points` points.
+  - Automatic tier: with `needed = span / points`, the coarsest tier whose native bucket is at most `needed` (raw for <60 s, then 1m, 15m, 1h, 1d). For example, with 1000 points: 1h → raw, 24h/7d → 1m, 30d → 15m, 1y → 1h, 5y → 1d. If rollover has removed the chosen tier's data back to `from`, a coarser tier that still has it is used.
+  - `tier=raw|1m|15m|1h|1d` forces a tier (`auto` or empty = automatic). An unknown tier gives 400.
+  - The rows of the chosen tier are always re-bucketed to `bucket_s`, a "nice" width (1,2,5,10,15,30 s, 1,2,5,10,15,30 min, 1,2,3,6,12 h, 1,2,7,14,30 d, then whole days) of at least `needed` that is a multiple of the tier's bucket. `tier` in the response is the tier read, and `bucket_s` is the output bucket.
+  - Buckets of a day or more are aligned to local midnight in `TZ`. The aggregates themselves are UTC-aligned, so the 1d tier reads `samples_1h` while it still covers the range, and otherwise falls back to the UTC-day `samples_1d`.
+  - Points are `[ts_ms, avg, min, max]`. For tags of kind `counter`, `daily` or `state`, the avg slot holds the bucket's **last** value instead of the mean. Means in coarser tiers are weighted by count, so they equal the raw mean.
+- Continuous aggregates are named `samples_1m`, `samples_15m`, `samples_1h` and `samples_1d`, with columns `(bucket, tag_id, avg, min, max, last, count)`. They are hierarchical: 15m is built from 1m, 1h from 15m, and 1d from 1h. Real-time aggregation is on. The refresh policies (1m every 1 min over the last 3 days, 15m every 5 min over 7 days, 1h every 15 min over 30 days, 1d every hour over 90 days) use finite `start_offset`s, so dropping old raw or finer chunks never erases the materialized coarser tiers.
+- After backfilling or rewriting old raw samples, call `server::tiering::refresh_all(pool, Some(from), Some(to))`. Do not refresh a window whose raw data has already been dropped: that would erase its aggregates.
+- `GET /series/tiers` returns `[{tier,bucket_s,oldest,newest}]`, finest first. `bucket_s` is 0 for raw, and `oldest`/`newest` are epoch ms or null when the tier is empty.
 
 **Unit 4: storage** (`routes/storage.rs`)
 - `GET /storage` returns `{max_db_gb, total_bytes, tables:[{name,bytes,oldest,newest}], last_rollover}`.
