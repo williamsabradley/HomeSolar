@@ -7,8 +7,12 @@ HS_ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 HS_TARGET_KEY="$(printf %s "$HS_ROOT" | sha1sum | cut -c1-12)"
 HS_TARGET="$HS_CACHE/targets/$HS_TARGET_KEY"
 hs_ensure_target() {
+  [ -d "$HS_TARGET" ] && return 0
+  mkdir -p "$HS_CACHE/targets"
+  # Serialise seeding so two concurrent cargo calls don't both copy (or nest copies).
+  exec 9>"$HS_TARGET.lock"
+  flock 9
   if [ ! -d "$HS_TARGET" ]; then
-    mkdir -p "$HS_CACHE/targets"
     if [ -d "$HS_CACHE/target/debug" ]; then
       echo "seeding cargo target dir for $HS_ROOT (one-time copy)…" >&2
       cp -a "$HS_CACHE/target" "$HS_TARGET.tmp.$$" && mv "$HS_TARGET.tmp.$$" "$HS_TARGET"
@@ -18,4 +22,6 @@ hs_ensure_target() {
     fi
     echo "$HS_ROOT" > "$HS_TARGET/.checkout"
   fi
+  flock -u 9
+  exec 9>&-
 }
