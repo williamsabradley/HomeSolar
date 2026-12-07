@@ -1,5 +1,6 @@
 // Energy reports (unit 5): per-day/week/month/year kWh from the inverter's energy counters.
 import { useMemo, useRef, useState } from 'react';
+import { Link } from 'react-router-dom';
 import EChart from '../components/EChart';
 import '../widgets/widgets.css';
 import { useAsync } from '../api/hooks';
@@ -319,6 +320,10 @@ export default function ReportsPage() {
   return (
     <div className="page">
       <h1>Energy</h1>
+      <p className="muted" style={{ marginTop: 0 }}>
+        Daily, weekly and monthly totals. See also <Link to="/reports/daynight">day vs night</Link>,{' '}
+        <Link to="/forecast">forecast</Link> and <Link to="/costs">costs &amp; savings</Link>.
+      </p>
       {summary.error && <p className="error">{summary.error}</p>}
       <SummaryTiles summary={summary.data} />
 
