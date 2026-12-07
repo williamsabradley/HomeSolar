@@ -85,8 +85,28 @@ pub fn auto_tier(span_s: i64, points: i64) -> Tier {
 /// tier buckets that it exceeds, so re-bucketing an aggregate never splits a source bucket.
 pub fn nice_bucket(needed_s: i64, min_s: i64) -> i64 {
     const STEPS: [i64; 22] = [
-        1, 2, 5, 10, 15, 30, 60, 120, 300, 600, 900, 1800, 3600, 7200, 10800, 21600, 43200, DAY,
-        2 * DAY, 7 * DAY, 14 * DAY, 30 * DAY,
+        1,
+        2,
+        5,
+        10,
+        15,
+        30,
+        60,
+        120,
+        300,
+        600,
+        900,
+        1800,
+        3600,
+        7200,
+        10800,
+        21600,
+        43200,
+        DAY,
+        2 * DAY,
+        7 * DAY,
+        14 * DAY,
+        30 * DAY,
     ];
     let min_s = min_s.max(1);
     let target = needed_s.max(min_s);
@@ -121,32 +141,53 @@ pub fn with_tier(p: Plan, tier: Tier) -> Plan {
     }
 }
 
-/// When the chosen tier no longer holds data back to `from_ms` (e.g. raw chunks were dropped by
-/// rollover), pick a coarser tier that does. `oldest` holds the oldest timestamp (ms) of the
-/// chosen tier and coarser ones (None = empty). A coarser tier only counts as "older" when it
-/// starts at least one of its own buckets before the chosen tier, so bucket-floor rounding of
-/// the same data does not trigger a switch.
+/// When the chosen tier does not hold data back to `from_ms` (e.g. raw chunks were dropped by
+/// rollover, or an aggregate has not been materialized that far back), pick another tier that
+/// does. `oldest` holds the oldest timestamp (ms) per tier (None = empty). Another tier only
+/// counts as "older" when it starts at least one bucket (the larger of the two tiers' buckets)
+/// before the chosen tier, so bucket-floor rounding of the same data never triggers a switch.
+/// Preference: the nearest coarser tier, then the nearest finer tier, that covers `from`;
+/// failing that, the tier reaching back furthest.
 pub fn fallback_tier(chosen: Tier, from_ms: i64, oldest: &[(Tier, Option<i64>)]) -> Tier {
     let get = |t: Tier| oldest.iter().find(|(x, _)| *x == t).and_then(|(_, o)| *o);
-    let coarser = || oldest.iter().filter(|(t, o)| *t > chosen && o.is_some());
+    let others = || {
+        oldest
+            .iter()
+            .filter(|(t, _)| *t != chosen)
+            .filter_map(|(t, o)| o.map(|o| (*t, o)))
+    };
+    // Coarser tiers first (nearest first), then finer tiers (nearest first).
+    let rank = |t: Tier| {
+        if t > chosen {
+            (0, t as i32 - chosen as i32)
+        } else {
+            (1, chosen as i32 - t as i32)
+        }
+    };
     let base = match get(chosen) {
         Some(b) if b <= from_ms => return chosen,
         Some(b) => b,
-        // The chosen tier is empty: use the finest coarser tier that has anything.
-        None => return coarser().map(|(t, _)| *t).min().unwrap_or(chosen),
+        // The chosen tier is empty: use the nearest tier that has anything.
+        None => {
+            return others()
+                .min_by_key(|(t, _)| rank(*t))
+                .map_or(chosen, |x| x.0)
+        }
     };
-    let older: Vec<(Tier, i64)> = coarser()
-        .map(|(t, o)| (*t, o.unwrap()))
-        .filter(|(t, o)| o + t.bucket_s() * 1000 <= base)
+    let older: Vec<(Tier, i64)> = others()
+        .filter(|(t, o)| o + t.bucket_s().max(chosen.bucket_s()) * 1000 <= base)
         .collect();
-    if let Some((t, _)) = older.iter().filter(|(_, o)| *o <= from_ms).min() {
+    if let Some((t, _)) = older
+        .iter()
+        .filter(|(_, o)| *o <= from_ms)
+        .min_by_key(|(t, _)| rank(*t))
+    {
         return *t;
     }
     older
         .iter()
-        .min_by_key(|(t, o)| (*o, *t))
-        .map(|(t, _)| *t)
-        .unwrap_or(chosen)
+        .min_by_key(|(t, o)| (*o, rank(*t)))
+        .map_or(chosen, |x| x.0)
 }
 
 /// Kinds whose bucket value is the last sample rather than the mean
@@ -214,6 +255,79 @@ pub async fn refresh_all(
     Ok(())
 }
 
+/// Policy refresh windows only look back a few days, so samples that predate the aggregates
+/// (an existing install upgraded to this schema) or that were back-filled further back than a
+/// tier's materialized history would never be aggregated. For each tier (finest first), if its
+/// source holds data older than the tier's oldest *materialized* bucket, materialize that gap.
+/// Only ranges where the source still has data are refreshed, so rolled-out history is safe.
+pub async fn catch_up(pool: &PgPool) -> anyhow::Result<()> {
+    let mut prev = Tier::Raw;
+    for t in Tier::ALL.into_iter().skip(1) {
+        let src_min = if prev == Tier::Raw {
+            oldest(pool, prev).await?
+        } else {
+            materialized_oldest(pool, prev).await?
+        };
+        let mat_min = materialized_oldest(pool, t).await?;
+        let gap = match (src_min, mat_min) {
+            (Some(s), Some(m)) if s + t.bucket_s() * 1000 <= m => Some((s, Some(m))),
+            (Some(s), None) => Some((s, None)),
+            _ => None,
+        };
+        if let Some((from, to)) = gap {
+            // Refresh windows are rounded inward to whole buckets: align the start down so the
+            // bucket holding the oldest source row is included (buckets are UTC/epoch aligned).
+            let b = t.bucket_s() * 1000;
+            let from = from.div_euclid(b) * b;
+            let ms = DateTime::<Utc>::from_timestamp_millis;
+            tracing::info!(tier = t.name(), "materializing older history");
+            let (table, _) = t.table();
+            sqlx::query(&format!(
+                "CALL refresh_continuous_aggregate('{table}', $1::timestamptz, $2::timestamptz)"
+            ))
+            .bind(ms(from))
+            .bind(to.and_then(ms))
+            .execute(pool)
+            .await?;
+        }
+        prev = t;
+    }
+    Ok(())
+}
+
+/// Oldest bucket (ms) actually materialized for an aggregate tier (ignores real-time rows).
+async fn materialized_oldest(pool: &PgPool, tier: Tier) -> sqlx::Result<Option<i64>> {
+    let (view, _) = tier.table();
+    let mat: Option<(String, String)> = sqlx::query_as(
+        "SELECT materialization_hypertable_schema::text, materialization_hypertable_name::text
+         FROM timescaledb_information.continuous_aggregates WHERE view_name = $1",
+    )
+    .bind(view)
+    .fetch_optional(pool)
+    .await?;
+    let Some((schema, table)) = mat else {
+        return Ok(None);
+    };
+    let v: Option<DateTime<Utc>> =
+        sqlx::query_scalar(&format!("SELECT min(bucket) FROM \"{schema}\".\"{table}\""))
+            .fetch_one(pool)
+            .await?;
+    Ok(v.map(|d| d.timestamp_millis()))
+}
+
+/// Background job: run [`catch_up`] shortly after start and then hourly.
+pub fn spawn_catch_up(pool: PgPool) {
+    tokio::spawn(async move {
+        tokio::time::sleep(std::time::Duration::from_secs(15)).await;
+        loop {
+            if let Err(e) = catch_up(&pool).await {
+                tracing::warn!("tier catch-up failed: {e:#}");
+            }
+            tokio::time::sleep(std::time::Duration::from_secs(3600)).await;
+        }
+    });
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -268,7 +382,13 @@ mod tests {
     #[test]
     fn forced_tier_coarser_than_needed() {
         let p = plan(H, 1000, Some(Tier::H1));
-        assert_eq!(p, Plan { tier: Tier::H1, bucket_s: H });
+        assert_eq!(
+            p,
+            Plan {
+                tier: Tier::H1,
+                bucket_s: H
+            }
+        );
     }
 
     #[test]
@@ -314,6 +434,22 @@ mod tests {
             Tier::H1
         );
         assert_eq!(fallback_tier(Tier::M1, from, &[(Tier::M1, None)]), Tier::M1);
+        // Aggregates not materialized that far back but raw still has it: use raw.
+        let unmaterialized = [
+            o(Tier::Raw, -60 * DAY * 1000),
+            o(Tier::M1, 3 * DAY * 1000),
+            o(Tier::M15, 3 * DAY * 1000),
+            o(Tier::H1, 3 * DAY * 1000),
+            o(Tier::D1, 3 * DAY * 1000),
+        ];
+        assert_eq!(fallback_tier(Tier::M1, from, &unmaterialized), Tier::Raw);
+        // A covering coarser tier wins over a covering finer one.
+        let both = [
+            o(Tier::Raw, -60 * DAY * 1000),
+            o(Tier::M1, 3 * DAY * 1000),
+            o(Tier::M15, -DAY * 1000),
+        ];
+        assert_eq!(fallback_tier(Tier::M1, from, &both), Tier::M15);
     }
 
     #[test]

@@ -20,9 +20,9 @@ async fn tiers_follow_span() {
     // A monotonically increasing counter.
     t.insert_samples("gen_total", 30 * 24, 3600, |i| i as f64)
         .await;
-    server::tiering::refresh_all(&t.pool, None, None)
-        .await
-        .unwrap();
+    // The data predates any materialization (like an upgraded install): catch_up must
+    // materialize it, otherwise it would vanish from the aggregates once raw is dropped below.
+    server::tiering::catch_up(&t.pool).await.unwrap();
 
     let cases = [
         ("now-1h", 1000, "raw"),
@@ -82,7 +82,10 @@ async fn tiers_follow_span() {
         .get("/api/series?tags=gen_total&from=now-30d&tier=1d")
         .await;
     for row in pts(&body, 0) {
-        assert_eq!(row[1], row[3], "counter avg slot should be last (= max): {row}");
+        assert_eq!(
+            row[1], row[3],
+            "counter avg slot should be last (= max): {row}"
+        );
     }
 
     // Tier extents.

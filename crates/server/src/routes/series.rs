@@ -68,12 +68,13 @@ async fn series(
     let from_ms = from.timestamp_millis();
 
     let mut plan = tiering::plan(span_s, points, forced);
-    // Automatic choice: if old data was rolled out of the chosen tier, use a coarser one.
-    if forced.is_none() && plan.tier != Tier::D1 {
+    // Automatic choice: if the chosen tier does not reach back to `from` (rolled out, or not
+    // materialized yet), use another tier that does.
+    if forced.is_none() {
         let base = tiering::oldest(&st.pool, plan.tier).await?;
-        if base.map_or(true, |b| b > from_ms) {
+        if base.is_none_or(|b| b > from_ms) {
             let mut oldest = vec![(plan.tier, base)];
-            for t in Tier::ALL.into_iter().filter(|t| *t > plan.tier) {
+            for t in Tier::ALL.into_iter().filter(|t| *t != plan.tier) {
                 oldest.push((t, tiering::oldest(&st.pool, t).await?));
             }
             let t = tiering::fallback_tier(plan.tier, from_ms, &oldest);
@@ -84,19 +85,21 @@ async fn series(
     }
 
     // Day-sized output buckets are aligned to local midnight (TZ). The aggregates are UTC
-    // aligned, so for the 1d tier read hourly rows while they still cover the range.
+    // aligned, so for the 1d tier read hourly rows while they still cover the range. Once only
+    // samples_1d has the range, its UTC days cannot be split into local days: keep UTC buckets
+    // rather than mislabel them (the response `tier` stays "1d" either way).
     let day_sized = plan.bucket_s >= DAY;
     let mut source = plan.tier;
     if day_sized && source == Tier::D1 {
         let h = tiering::oldest(&st.pool, Tier::H1).await?;
         let d = tiering::oldest(&st.pool, Tier::D1).await?;
         if let Some(h) = h {
-            if h <= from_ms || d.map_or(true, |d| h < d + DAY * 1000) {
+            if h <= from_ms || d.is_none_or(|d| h < d + DAY * 1000) {
                 source = Tier::H1;
             }
         }
     }
-    let tz = if day_sized {
+    let tz = if day_sized && source != Tier::D1 {
         st.cfg.timezone.name()
     } else {
         "UTC"
@@ -123,15 +126,14 @@ async fn series(
          FROM {table} WHERE tag_id = ANY($1) AND {col} {lower_op} $2 AND {col} < $3
          GROUP BY 1, 2 ORDER BY 1, 2"
     );
-    let rows: Vec<(i32, chrono::DateTime<chrono::Utc>, f64, f64, f64, f64)> =
-        sqlx::query_as(&sql)
-            .bind(&ids)
-            .bind(lower)
-            .bind(to)
-            .bind(plan.bucket_s as f64)
-            .bind(tz)
-            .fetch_all(&st.pool)
-            .await?;
+    let rows: Vec<(i32, chrono::DateTime<chrono::Utc>, f64, f64, f64, f64)> = sqlx::query_as(&sql)
+        .bind(&ids)
+        .bind(lower)
+        .bind(to)
+        .bind(plan.bucket_s as f64)
+        .bind(tz)
+        .fetch_all(&st.pool)
+        .await?;
     let series = tags
         .into_iter()
         .map(|t| {
@@ -139,8 +141,19 @@ async fn series(
             Series {
                 points: rows
                     .iter()
-                    .filter(|r| r.0 == t.id)
-                    .map(|r| (r.1.timestamp_millis(), if last { r.5 } else { r.2 }, r.3, r.4))
+                    // An aggregate row straddling `from` may land in an output bucket that ends
+                    // before `from` when bucket edges do not line up (local days); drop it.
+                    .filter(|r| {
+                        r.0 == t.id && r.1.timestamp_millis() + plan.bucket_s * 1000 > from_ms
+                    })
+                    .map(|r| {
+                        (
+                            r.1.timestamp_millis(),
+                            if last { r.5 } else { r.2 },
+                            r.3,
+                            r.4,
+                        )
+                    })
                     .collect(),
                 tag_id: t.id,
                 key: t.key,

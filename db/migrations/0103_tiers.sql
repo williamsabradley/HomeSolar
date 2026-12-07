@@ -13,8 +13,11 @@
 --
 -- Refresh policies use a FINITE start_offset: once materialized, an aggregate is never
 -- recomputed from older source data, so the rollover job may drop old raw/finer chunks
--- without erasing coarser tiers. Real-time aggregation (materialized_only = false) makes the
--- not-yet-materialized tail visible.
+-- without erasing coarser tiers -- PROVIDED it never drops source data inside the next tier's
+-- refresh window (raw: newer than 3 days; 1m: 7 days; 15m: 30 days; 1h: 90 days), because a
+-- refresh over an emptied window deletes those aggregates. Real-time aggregation
+-- (materialized_only = false) makes the not-yet-materialized tail visible. History older than
+-- the windows (pre-existing installs, back-fills) is materialized by tiering::catch_up.
 
 CREATE MATERIALIZED VIEW samples_1m WITH (timescaledb.continuous, timescaledb.materialized_only = false) AS
 SELECT time_bucket(INTERVAL '1 minute', ts) AS bucket,
