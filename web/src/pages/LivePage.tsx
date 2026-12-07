@@ -10,7 +10,7 @@ import { useAsync } from '../api/hooks';
 import { reportsApi } from './ReportsApi';
 import LiveFlow from './LiveFlow';
 import LiveTable from './LiveTable';
-import { gridFlow, localMidnight, selfSufficiency, useLiveFeed, val, type CollectorStatus, type LatestMap, type LiveFeed } from './LiveData';
+import { gridFlow, gridLabel, localMidnight, selfSufficiency, useLiveFeed, val, type CollectorStatus, type LatestMap, type LiveFeed } from './LiveData';
 import './Live.css';
 
 function useNow(ms = 1000): number {
@@ -109,7 +109,7 @@ function Tiles({ values }: { values: LatestMap }) {
       <Tile label="Solar now" value={W(val(values, 'pv_power'))} sub={`AC ${W(val(values, 'ac_power'))}`} color="var(--solar)" />
       <Tile label="Load now" value={W(val(values, 'load_power'))} color="var(--load)" />
       <Tile
-        label={grid === undefined ? 'Grid' : grid < 0 ? 'Exporting' : 'Importing'}
+        label={gridLabel(grid)}
         value={grid === undefined ? '–' : W(Math.abs(grid))}
         sub={grid === undefined ? undefined : `import ${W(val(values, 'grid_import_power'))} · export ${W(val(values, 'grid_export_power'))}`}
         color="var(--grid)"

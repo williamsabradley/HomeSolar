@@ -63,8 +63,11 @@ const SEND_TIMEOUT: Duration = Duration::from_secs(10);
 /// when the last one leaves.
 #[derive(Default)]
 pub struct LiveHub {
-    inner: Mutex<Option<(broadcast::Sender<Arc<str>>, JoinHandle<()>)>>,
+    inner: Mutex<Option<Running>>,
 }
+
+/// The broadcaster's channel and task.
+type Running = (broadcast::Sender<Arc<str>>, JoinHandle<()>);
 
 impl LiveHub {
     /// Subscribe to updates, starting the broadcaster task if it is not running.
@@ -95,19 +98,14 @@ impl LiveHub {
     }
 }
 
-/// Cheap change signature of `tag_latest` and the collector status.
-type Signature = (
-    i64,
-    Option<chrono::DateTime<chrono::Utc>>,
-    Option<f64>,
-    Option<chrono::DateTime<chrono::Utc>>,
-);
+/// Cheap change signature: a digest of every `tag_latest` row (id, ts, value) and the collector
+/// status row's `updated_at`. Computed in the DB, so only two short values cross the wire.
+type Signature = (Option<String>, Option<chrono::DateTime<chrono::Utc>>);
 
 async fn signature(pool: &PgPool) -> sqlx::Result<Signature> {
     sqlx::query_as(
-        "SELECT (SELECT count(*) FROM tag_latest),
-                (SELECT max(ts) FROM tag_latest),
-                (SELECT sum(extract(epoch FROM ts))::float8 FROM tag_latest),
+        "SELECT (SELECT md5(string_agg(tag_id::text || '|' || ts::text || '|' || value::text, ',' ORDER BY tag_id))
+                   FROM tag_latest),
                 (SELECT updated_at FROM settings WHERE key = $1)",
     )
     .bind(common::settings::COLLECTOR_STATUS)
@@ -135,19 +133,38 @@ async fn snapshot(pool: &PgPool) -> sqlx::Result<Arc<str>> {
     Ok(message("snapshot", &values, &collector_status(pool).await))
 }
 
-type Seen = HashMap<i32, (chrono::DateTime<chrono::Utc>, u64)>;
+fn update_message(values: &[Latest], removed: &[String], status: &Value) -> Arc<str> {
+    serde_json::json!({ "type": "update", "values": values, "removed": removed, "status": status })
+        .to_string()
+        .into()
+}
+
+/// tag_id → (key, ts, value bits) of the rows last broadcast.
+type Seen = HashMap<i32, (String, chrono::DateTime<chrono::Utc>, u64)>;
 
 fn seen_of(rows: &[Latest]) -> Seen {
     rows.iter()
-        .map(|r| (r.tag_id, (r.ts, r.value.to_bits())))
+        .map(|r| (r.tag_id, (r.key.clone(), r.ts, r.value.to_bits())))
         .collect()
 }
 
-/// Rows whose (ts, value) differ from `seen`.
-fn changed(rows: Vec<Latest>, seen: &Seen) -> Vec<Latest> {
-    rows.into_iter()
-        .filter(|r| seen.get(&r.tag_id) != Some(&(r.ts, r.value.to_bits())))
-        .collect()
+/// Rows whose (key, ts, value) differ from `seen`, and the keys of rows that disappeared.
+fn changed(rows: Vec<Latest>, seen: &Seen) -> (Vec<Latest>, Vec<String>) {
+    let present: std::collections::HashSet<i32> = rows.iter().map(|r| r.tag_id).collect();
+    let mut removed: Vec<String> = seen
+        .iter()
+        .filter(|(id, _)| !present.contains(id))
+        .map(|(_, (k, _, _))| k.clone())
+        .collect();
+    removed.sort();
+    let diff = rows
+        .into_iter()
+        .filter(|r| {
+            seen.get(&r.tag_id)
+                .is_none_or(|(k, ts, v)| k != &r.key || *ts != r.ts || *v != r.value.to_bits())
+        })
+        .collect();
+    (diff, removed)
 }
 
 async fn broadcaster(hub: Arc<LiveHub>, pool: PgPool, tx: broadcast::Sender<Arc<str>>) {
@@ -177,21 +194,18 @@ async fn broadcaster(hub: Arc<LiveHub>, pool: PgPool, tx: broadcast::Sender<Arc<
                 continue;
             }
         };
-        let first = seen.is_none();
         let new_seen = seen_of(&rows);
-        let diff = match &seen {
-            Some(prev) => changed(rows, prev),
-            None => Vec::new(),
-        };
-        let status_changed = sig.as_ref().map(|p| p.3) != Some(s.3);
+        // The first pass sends every row: the first client's snapshot may predate this baseline,
+        // and clients merge updates by ts, so the duplicate is harmless.
+        let (diff, removed) = changed(rows, seen.as_ref().unwrap_or(&Seen::new()));
+        let status_changed = sig.as_ref().map(|p| p.1) != Some(s.1);
         sig = Some(s);
         seen = Some(new_seen);
-        // The first pass only establishes the baseline: clients get their own snapshot on connect.
-        if first || (diff.is_empty() && !status_changed) {
+        if diff.is_empty() && removed.is_empty() && !status_changed {
             continue;
         }
         let status = collector_status(&pool).await;
-        let _ = tx.send(message("update", &diff, &status));
+        let _ = tx.send(update_message(&diff, &removed, &status));
     }
 }
 
@@ -255,7 +269,9 @@ async fn client(st: AppState, mut socket: WebSocket) {
                 None | Some(Err(_)) | Some(Ok(Message::Close(_))) => break,
                 Some(Ok(Message::Text(t))) => {
                     last_seen = tokio::time::Instant::now();
-                    if t.as_str().contains("\"ping\"")
+                    let is_ping = serde_json::from_str::<Value>(t.as_str())
+                        .is_ok_and(|v| v["type"] == "ping");
+                    if is_ping
                         && !send(&mut socket, Message::Text(r#"{"type":"pong"}"#.into())).await
                     {
                         break;
@@ -303,8 +319,21 @@ mod tests {
     #[test]
     fn diff_by_ts_and_value() {
         let seen = seen_of(&[row(1, 10, 1.0), row(2, 10, 2.0), row(3, 10, 3.0)]);
-        let now = vec![row(1, 10, 1.0), row(2, 11, 2.0), row(3, 10, 3.5), row(4, 11, 0.0)];
-        let ids: Vec<i32> = changed(now, &seen).iter().map(|r| r.tag_id).collect();
+        let now = vec![
+            row(1, 10, 1.0),
+            row(2, 11, 2.0),
+            row(3, 10, 3.5),
+            row(4, 11, 0.0),
+        ];
+        let (diff, removed) = changed(now, &seen);
+        let ids: Vec<i32> = diff.iter().map(|r| r.tag_id).collect();
         assert_eq!(ids, vec![2, 3, 4]);
+        assert!(removed.is_empty());
+        // Deleted rows are reported by key.
+        let (diff, removed) = changed(vec![row(1, 10, 1.0)], &seen);
+        assert!(diff.is_empty());
+        assert_eq!(removed, vec!["k2".to_string(), "k3".to_string()]);
+        // First pass (empty baseline): everything.
+        assert_eq!(changed(vec![row(1, 10, 1.0)], &Seen::new()).0.len(), 1);
     }
 }

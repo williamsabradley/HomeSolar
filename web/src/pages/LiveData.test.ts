@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Latest } from '../api/types';
-import { applyMessage, backoffMs, flowDuration, gridFlow, localMidnight, selfSufficiency, wsUrl } from './LiveData';
+import { applyMessage, backoffMs, flowDuration, gridFlow, gridLabel, localMidnight, selfSufficiency, wsUrl } from './LiveData';
 import { sortRows } from './LiveTable';
 
 const row = (key: string, value: number, ts = '2026-01-01T00:00:00Z'): Latest => ({ tag_id: key.length, key, name: key, unit: 'W', ts, value });
@@ -15,6 +15,10 @@ describe('live data', () => {
     const same = applyMessage(m, { type: 'update', values: [row('a', 9, '2025-12-31T00:00:00Z')], status: null });
     expect(same.get('a')?.value).toBe(5);
     expect(applyMessage(m, { type: 'ping' })).toBe(m);
+    const gone = applyMessage(m, { type: 'update', values: [], removed: ['c'], status: null });
+    expect(gone.has('c')).toBe(false);
+    expect(gridLabel(0)).toBe('Grid idle');
+    expect(gridLabel(-100)).toBe('Exporting');
     m = applyMessage(m, { type: 'snapshot', values: [row('z', 1)], status: null });
     expect([...m.keys()]).toEqual(['z']);
   });

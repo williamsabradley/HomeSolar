@@ -18,7 +18,7 @@ export interface CollectorStatus {
 }
 
 export type LiveMessage =
-  | { type: 'snapshot' | 'update'; values: Latest[]; status: CollectorStatus | null }
+  | { type: 'snapshot' | 'update'; values: Latest[]; status: CollectorStatus | null; removed?: string[] }
   | { type: 'ping' | 'pong' };
 
 /** live = WebSocket open; reconnecting = WS down, retrying (values come from polling meanwhile). */
@@ -29,8 +29,9 @@ export type LatestMap = Map<string, Latest>;
 /** Apply a snapshot (replace) or update (merge, never going back in time) to the value map. */
 export function applyMessage(prev: LatestMap, msg: LiveMessage): LatestMap {
   if (msg.type === 'snapshot') return new Map(msg.values.map((v) => [v.key, v]));
-  if (msg.type !== 'update' || msg.values.length === 0) return prev;
+  if (msg.type !== 'update' || (msg.values.length === 0 && !msg.removed?.length)) return prev;
   const next = new Map(prev);
+  for (const k of msg.removed ?? []) next.delete(k);
   for (const v of msg.values) {
     const cur = next.get(v.key);
     if (!cur || Date.parse(v.ts) >= Date.parse(cur.ts)) next.set(v.key, v);
@@ -79,10 +80,13 @@ export function useLiveFeed(): LiveFeed {
     let pollTimer: ReturnType<typeof setInterval> | undefined;
     let watchdog: ReturnType<typeof setTimeout> | undefined;
 
+    // Bumped when polling stops, so a poll still in flight cannot overwrite newer WebSocket data.
+    let pollGen = 0;
     const poll = () => {
+      const gen = pollGen;
       Promise.all([api.latest(), get<CollectorStatus | null>('/collector/status').catch(() => null)])
         .then(([rows, status]) => {
-          if (stopped) return;
+          if (stopped || gen !== pollGen) return;
           setFeed((f) => ({
             ...f,
             values: applyMessage(f.values, { type: 'snapshot', values: rows, status }),
@@ -92,7 +96,7 @@ export function useLiveFeed(): LiveFeed {
           }));
         })
         .catch((e: unknown) => {
-          if (!stopped) setFeed((f) => ({ ...f, error: e instanceof Error ? e.message : String(e) }));
+          if (!stopped && gen === pollGen) setFeed((f) => ({ ...f, error: e instanceof Error ? e.message : String(e) }));
         });
     };
     const startPolling = () => {
@@ -101,6 +105,7 @@ export function useLiveFeed(): LiveFeed {
       pollTimer = setInterval(poll, POLL_MS);
     };
     const stopPolling = () => {
+      pollGen++;
       clearInterval(pollTimer);
       pollTimer = undefined;
     };
@@ -111,13 +116,9 @@ export function useLiveFeed(): LiveFeed {
 
     const connect = () => {
       if (stopped) return;
-      let opened = false;
       const sock = new WebSocket(wsUrl());
       ws = sock;
-      sock.onopen = () => {
-        opened = true;
-        kick();
-      };
+      sock.onopen = kick;
       sock.onmessage = (ev) => {
         kick();
         let msg: LiveMessage;
@@ -141,10 +142,9 @@ export function useLiveFeed(): LiveFeed {
       sock.onclose = () => {
         clearTimeout(watchdog);
         if (stopped || ws !== sock) return;
-        // A socket that never opened counts as another failed attempt.
-        if (!opened) attempt++;
-        else attempt = 0;
-        const delay = backoffMs(attempt);
+        // `attempt` is reset only by a snapshot, so a server that accepts and then drops the
+        // socket still backs off.
+        const delay = backoffMs(attempt++);
         setFeed((f) => ({ ...f, conn: 'reconnecting', retryAt: Date.now() + delay }));
         startPolling();
         retryTimer = setTimeout(connect, delay);
@@ -177,6 +177,12 @@ export function gridFlow(m: LatestMap): number | undefined {
   const exp = val(m, 'grid_export_power');
   if (imp === undefined && exp === undefined) return undefined;
   return (imp ?? 0) - (exp ?? 0);
+}
+
+/** Direction label for a grid flow (±5 W counts as idle). */
+export function gridLabel(grid: number | undefined): string {
+  if (grid === undefined) return 'Grid';
+  return grid > 5 ? 'Importing' : grid < -5 ? 'Exporting' : 'Grid idle';
 }
 
 /** Self-sufficiency % = (consumption − import) / consumption, clamped 0..100. */

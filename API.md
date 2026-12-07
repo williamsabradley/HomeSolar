@@ -125,7 +125,7 @@ Tags can be given by id or by key.
 **Unit 8: live** (`routes/live.rs`; UI `pages/LivePage.tsx` at `/`)
 - `GET /live/ws` is a WebSocket behind the login cookie (an unauthenticated upgrade gets 401). Server → client text frames (JSON):
   - on connect: `{type:"snapshot", values: Latest[], status: CollectorStatus|null}` (all of `tag_latest`, incl. virtual tags);
-  - then `{type:"update", values: Latest[], status}` whenever `tag_latest` or `collector_status` changes: `values` holds only the rows whose `ts` or `value` changed (empty for a status-only change). A client that falls behind gets a fresh `snapshot`.
+  - then `{type:"update", values: Latest[], status}` whenever `tag_latest` or `collector_status` changes: `values` holds only the rows whose `ts` or `value` changed (empty for a status-only change) and `removed` the keys of rows that disappeared (deleted tags). When the broadcaster starts, its first update repeats every row once; clients merge updates by key, keeping the newer `ts`. A client that falls behind gets a fresh `snapshot`.
   - keepalive: every 20 s a WS ping plus `{type:"ping"}` (browsers cannot see WS pings); a client silent for 60 s is dropped. A client may send `{"type":"ping"}` and gets `{type:"pong"}`.
   - One shared broadcaster task (started by the first client, stopped when the last leaves) checks a change signature of `tag_latest` + the status row once a second, so the DB load does not grow with the number of clients.
 - The live page reconnects with exponential backoff (1 s … 30 s) and polls `/live/latest` + `/collector/status` every 5 s while the socket is down. Today's energy comes from `/energy/summary` (falling back to the `*_today` tags if it fails).

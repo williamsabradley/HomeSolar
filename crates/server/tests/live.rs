@@ -17,9 +17,8 @@ async fn serve(t: &support::TestApp) -> std::net::SocketAddr {
     addr
 }
 
-type Ws = tokio_tungstenite::WebSocketStream<
-    tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>,
->;
+type Ws =
+    tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>;
 
 /// Next JSON text message other than keepalives, within `secs`.
 async fn next_json(ws: &mut Ws, secs: u64) -> Value {
@@ -48,7 +47,11 @@ async fn tag_id(t: &support::TestApp, key: &str) -> i32 {
 }
 
 /// Write one poll the way the collector does: samples + tag_latest upsert.
-async fn write_poll(t: &support::TestApp, values: &[(&str, f64)], ts: chrono::DateTime<chrono::Utc>) {
+async fn write_poll(
+    t: &support::TestApp,
+    values: &[(&str, f64)],
+    ts: chrono::DateTime<chrono::Utc>,
+) {
     for (key, v) in values {
         let id = tag_id(t, key).await;
         sqlx::query("INSERT INTO samples (ts, tag_id, value) VALUES ($1, $2, $3)")
@@ -114,7 +117,10 @@ async fn live_websocket_snapshot_and_updates() {
     assert_eq!(snap["type"], "snapshot", "{snap}");
     assert_eq!(snap["status"]["simulator"], true, "{snap}");
     let vals = snap["values"].as_array().unwrap();
-    let pv = vals.iter().find(|v| v["key"] == "pv_power").expect("pv_power");
+    let pv = vals
+        .iter()
+        .find(|v| v["key"] == "pv_power")
+        .expect("pv_power");
     assert_eq!(pv["value"], 1000.0);
     assert_eq!(vals.len(), 2);
 
@@ -130,7 +136,19 @@ async fn live_websocket_snapshot_and_updates() {
     let t1 = chrono::Utc::now();
     write_poll(&t, &[("pv_power", 1234.5)], t1).await;
     for w in [&mut ws, &mut ws2] {
-        let up = next_json(w, 10).await;
+        // Skip the broadcaster's first pass (it re-sends every row once).
+        let up = loop {
+            let up = next_json(w, 10).await;
+            assert_eq!(up["type"], "update", "{up}");
+            if up["values"]
+                .as_array()
+                .unwrap()
+                .iter()
+                .any(|v| v["value"] == 1234.5)
+            {
+                break up;
+            }
+        };
         assert_eq!(up["type"], "update", "{up}");
         let vals = up["values"].as_array().unwrap();
         assert_eq!(vals.len(), 1, "{up}");
@@ -201,7 +219,10 @@ async fn overview_dashboard_seeded() {
     assert_eq!(ov["title"], "Overview");
     assert_eq!(ov["position"], 0);
     let widgets = ov["widgets"].as_array().unwrap();
-    let types: Vec<&str> = widgets.iter().map(|w| w["type"].as_str().unwrap()).collect();
+    let types: Vec<&str> = widgets
+        .iter()
+        .map(|w| w["type"].as_str().unwrap())
+        .collect();
     for ty in ["sankey", "stat", "gauge", "line", "bar", "table"] {
         assert!(types.contains(&ty), "{types:?}");
     }
@@ -212,9 +233,15 @@ async fn overview_dashboard_seeded() {
         .unwrap();
     for w in widgets {
         for k in w["tags"].as_array().unwrap() {
-            assert!(keys.iter().any(|x| x == k.as_str().unwrap()), "unknown tag {k}");
+            assert!(
+                keys.iter().any(|x| x == k.as_str().unwrap()),
+                "unknown tag {k}"
+            );
         }
-        assert!(w["x"].as_i64().unwrap() + w["w"].as_i64().unwrap() <= 12, "{w}");
+        assert!(
+            w["x"].as_i64().unwrap() + w["w"].as_i64().unwrap() <= 12,
+            "{w}"
+        );
         for f in ["id", "title", "options"] {
             assert!(!w[f].is_null(), "{w}");
         }

@@ -1,6 +1,6 @@
 // Animated power-flow diagram for the live page: PV → Inverter → Home / Grid (and Battery if fitted).
 import { formatValue } from '../widgets/lib/format';
-import { flowDuration, gridFlow, val, type LatestMap } from './LiveData';
+import { flowDuration, gridFlow, gridLabel, val, type LatestMap } from './LiveData';
 
 interface Pt {
   x: number;
@@ -109,7 +109,6 @@ export default function LiveFlow({ values, battery }: { values: LatestMap; batte
 
   const pvSub: string[] = [];
   if (pv1 !== undefined || pv2 !== undefined) pvSub.push(`PV1 ${W(pv1)} · PV2 ${W(pv2)}`);
-  const gridLabel = grid === undefined ? 'Grid' : grid > 5 ? 'Importing' : grid < -5 ? 'Exporting' : 'Grid idle';
   const invSub = temp !== undefined ? [`${formatValue(temp, '°C', 1)}`] : undefined;
 
   return (
@@ -133,7 +132,7 @@ export default function LiveFlow({ values, battery }: { values: LatestMap; batte
         at={POS.grid}
         color="var(--grid)"
         icon="⇄"
-        label={gridLabel}
+        label={gridLabel(grid)}
         value={grid === undefined ? '–' : W(Math.abs(grid))}
       />
       {battery && (
