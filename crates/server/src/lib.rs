@@ -1,9 +1,10 @@
 //! Library half of the server so integration tests can build the router.
 pub mod auth;
-pub mod energy;
 pub mod costs;
 pub mod daynight;
+pub mod energy;
 pub mod error;
+pub mod events; // unit 10
 pub mod forecast;
 pub mod jobs;
 pub mod retention;

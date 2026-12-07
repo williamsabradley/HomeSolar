@@ -84,6 +84,15 @@ impl LiveHub {
         rx
     }
 
+    /// Send a message to every connected client (no-op when nobody is connected). Used by
+    /// unit 10 to push `{type:"event", event}` messages.
+    pub fn publish(&self, msg: Arc<str>) {
+        let g = self.inner.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((tx, _)) = g.as_ref() {
+            let _ = tx.send(msg);
+        }
+    }
+
     /// Called by the broadcaster: stop (returns true) when nobody is listening. Checked under the
     /// lock so a concurrent `subscribe` either sees the running task or starts a new one.
     fn idle_stop(&self, tx: &broadcast::Sender<Arc<str>>) -> bool {
