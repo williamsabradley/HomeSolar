@@ -57,13 +57,18 @@ impl Evaluator {
             return;
         }
         let expr = Expr::parse(&src).map_err(|e| e.to_string());
+        // Total of the previous expression when it was a pure integral too: the stored series
+        // is a counter, so keep it continuous when its formula is edited.
+        let carried = self.compiled.get(&t.id).and_then(|c| match &c.expr {
+            Ok(e) if e.is_pure_integral() => c.state.first().map(|s| s.acc),
+            _ => None,
+        });
         let state = match &expr {
             Ok(e) => {
                 let mut s = vec![SlotState::default(); e.slots.len()];
                 if e.is_pure_integral() {
-                    // Only meaningful for the expression that produced the stored value: a
-                    // restored value is used for the first compile after start only.
-                    if let Some(v) = self.restored.remove(&t.id) {
+                    // A restored value is used for the first compile after start only.
+                    if let Some(v) = carried.or_else(|| self.restored.get(&t.id).copied()) {
                         s[0] = SlotState::with_acc(v);
                     }
                 }
@@ -97,10 +102,8 @@ impl Evaluator {
             .filter_map(|(id, v)| key_of.get(id).map(|k| (k.to_string(), *v)))
             .collect();
 
-        // Forget state of tags that were deleted or disabled.
-        let live: HashSet<i32> = virtual_tags.iter().map(|t| t.id).collect();
-        self.compiled.retain(|id, _| live.contains(id));
-
+        // State of disabled tags is kept (a re-enabled integral continues its total); deleted
+        // tags leave a few bytes behind until restart.
         for t in virtual_tags {
             self.compile(t);
         }
@@ -284,9 +287,17 @@ mod tests {
         let o = ev.evaluate(at(3605), &virt, &tags, &[]);
         assert_eq!(o, vec![(10, 102.0)]);
 
-        // Changing the expression resets the state.
-        let virt2 = vec![tag(10, "load_kwh", Some("integral(load_power) * 1"))];
-        let o = ev.evaluate(at(3610), &virt2, &tags, &[(1, 1000.0)]);
+        // Disabling (absent from the list) keeps the state.
+        ev.evaluate(at(3610), &[], &tags, &[(1, 1000.0)]);
+        let o = ev.evaluate(at(3615), &virt[..1], &tags, &[]);
+        assert_eq!(o, vec![(10, 102.0)]);
+        // Editing one pure integral into another keeps the total.
+        let virt2 = vec![tag(10, "load_kwh", Some("integral(load_power * 2)"))];
+        let o = ev.evaluate(at(3620), &virt2, &tags, &[(1, 1000.0)]);
+        assert_eq!(o, vec![(10, 102.0)]);
+        // Any other change resets the state.
+        let virt3 = vec![tag(10, "load_kwh", Some("integral(load_power) * 1"))];
+        let o = ev.evaluate(at(3625), &virt3, &tags, &[(1, 1000.0)]);
         assert_eq!(o, vec![(10, 0.0)]);
     }
 

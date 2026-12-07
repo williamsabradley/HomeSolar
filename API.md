@@ -127,10 +127,19 @@ Tags can be given by id or by key.
 - The monitor job writes events when status, fault or derating values change, and for collector disconnects.
 - `GET /codes` returns the decode tables for status, fault and derating.
 
-**Unit 11: virtual tags** (`routes/virtuals.rs`, `crates/collector/src/virtuals.rs`, `crates/common/src/expr.rs`)
-- `GET /virtuals`
-- `POST /virtuals` takes `{key,name,unit,grp,kind,expression}`.
-- `PUT /virtuals/:id`
-- `DELETE /virtuals/:id`
-- `POST /virtuals/validate` takes `{expression}` and returns `{ok, error?, refs:[keys], value?}`, the value being evaluated against latest values.
-- `POST /virtuals/:id/backfill` takes `{from,to}` and recomputes history from raw samples.
+**Unit 11: virtual tags** (`routes/virtuals.rs`, `crates/collector/src/virtuals.rs`, `crates/common/src/expr.rs`, migration `0111_virtuals.sql`)
+- Virtual tags are `tags` rows with `source='virtual'` and an `expression`; they appear in `/tags`, `/live/latest`, `/series` etc. like any tag. `:id` is an id or key; non-virtual tags give 404 here.
+- Expressions: numbers (`1.5e3`), tag keys (`pv_power`), constants `pi` `e`, operators `+ - * / % ^` (`^` is right-associative and binds tighter than unary minus: `-2^2 = -4`), comparisons `< <= > >= == !=` (1/0), logic `&& || !` (non-zero = true; short-circuit), parentheses. Functions: `if(c,a,b)` (lazy), abs sqrt cbrt exp ln log10 `log(x[,base])` (base 10 by default) pow min max sum avg clamp `round(x[,decimals])` floor ceil sin cos tan asin acos atan atan2 sinh cosh tanh hypot sign deg rad. Stateful: `integral(x)` (trapezoidal time integral of a W value in **kWh**; gaps > 1 h are not integrated), `delta(x)` (change since the previous poll), `prev(x)` (previous poll's value); they cannot be nested in each other.
+- Collector: evaluated after every successful poll in dependency order (virtual tags may use other virtual tags). A missing input or a NaN/infinite result skips the tag for that poll; tags in a reference cycle or that fail to parse are skipped (logged once). `scale` is ignored for virtual tags. Stateful history lives in memory per (tag, expression), so editing the expression resets it; a tag whose whole expression is `integral(x)` resumes from its last stored value after a restart.
+- Seeded (migration 0111): `self_consumption_w` = `ac_power - grid_export_power` (W), `net_grid_power` = `grid_import_power - grid_export_power` (W, + import / − export), `inverter_efficiency` = `if(pv_power > 50, 100 * ac_power / pv_power, 0)` (%).
+
+| Method | Path | Body / query | Response |
+|---|---|---|---|
+| GET | /virtuals | | `VirtualTag[]` = Tag + `{latest_ts, latest_value}` (null when no value yet), ordered by key |
+| GET | /virtuals/:id | | `VirtualTag` |
+| POST | /virtuals | `{key, name, expression, unit?="", grp?="virtual", kind?="gauge", enabled?=true, description?}` | `VirtualTag`. 400 when: key not `[a-z_][a-z0-9_]*` (≤ 64) or a function/constant name or already used; name empty; bad kind; expression fails to parse (message ends `(at position N)`, a character offset), references an unknown tag or itself, or creates a cycle. |
+| PUT | /virtuals/:id | partial `{name, unit, grp, kind, expression, enabled, description}` | `VirtualTag`; same validation. `key` cannot change (400 if different). |
+| DELETE | /virtuals/:id | | `{ok,id,key}`; samples are kept until rollover. 400 if another virtual tag references it. |
+| POST | /virtuals/validate | `{expression, key?}` (`key`/`id` = the tag being edited, for self/cycle checks) | `{ok:true, refs:[keys], value, note, warnings:[...], stateful}` where `value` is evaluated against `tag_latest` (null with a `note` when an input has no latest value or the expression uses a stateful function: "n/a in preview"), or `{ok:false, error, position (char offset or null), refs}`. Always 200. |
+| POST | /virtuals/:id/backfill | `{from, to?=now}` (time strings or epoch ms; `to` is clamped to now) | `{started:true, from, to}`. Runs in the background: for each distinct timestamp in `[from, to)` where the referenced tags have raw samples (joined on identical ts), evaluates the expression (integral/delta/prev in time order; a pure `integral(x)` continues from the tag's last sample before `from`), replaces the tag's samples in 6-hour transactional windows, then `tiering::refresh_all` over the range widened to whole UTC days (clamped to the oldest raw sample and now). 400 if a run is already going, the range is empty, or the expression has no tag references. |
+| GET | /virtuals/:id/backfill | | Progress from settings key `virtual_backfill:<id>`: `{state: idle|running|done|error|interrupted, from, to, progress (0..1), written, phase?, error?, started_at, finished_at?}` (`interrupted` = the server restarted mid-run). |

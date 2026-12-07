@@ -13,6 +13,7 @@ pub mod storage; // unit 4
 pub mod tags; // unit 2
 pub mod trends; // unit 9
 pub mod util;
+pub mod virtuals; // unit 11
 
 pub fn router() -> Router<AppState> {
     Router::new()
@@ -25,4 +26,5 @@ pub fn router() -> Router<AppState> {
         .merge(live::router())
         .merge(trends::router())
         .merge(events::router())
+        .merge(virtuals::router())
 }
