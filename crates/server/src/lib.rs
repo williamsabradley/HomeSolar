@@ -2,6 +2,7 @@
 pub mod auth;
 pub mod energy;
 pub mod costs;
+pub mod daynight;
 pub mod error;
 pub mod forecast;
 pub mod jobs;
