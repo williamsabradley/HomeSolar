@@ -3,7 +3,11 @@
 # dtype: u16 | i16 | u32 | i32  (32-bit = high word first)
 # kind:  gauge (instantaneous) | counter (monotonic lifetime total) | daily (resets at midnight) | state (enum code)
 # verified: true = tested on this inverter by the owner; false = from Growatt protocol doc, verify on device.
-# Seeded into the `tags` table by key on server start (existing rows keep their `enabled` flag).
+# enabled: default true. New unverified registers outside the already-polled blocks ship disabled,
+#   because a Modbus exception on an unsupported address fails the whole poll; enable them from
+#   Settings > Register catalog after a successful "Test read".
+# Seeded into the `tags` table by key on server start. Existing rows keep their `enabled` flag, and
+# rows edited in the UI (user_modified) are not overwritten. Keys are stable: other code uses them.
 registers:
   # --- 1. Essential (verified) ---
   - { key: inverter_status,   name: Inverter Status,        grp: essential, address: 0,   dtype: u16, scale: 1,   unit: "",   kind: state,   verified: true }
@@ -48,12 +52,13 @@ registers:
   - { key: ipm_temp,          name: IPM Temperature,        grp: system, address: 94, dtype: u16, scale: 0.1, unit: "°C", kind: gauge, verified: false }
   - { key: bus_voltage_p,     name: P-Bus Voltage,          grp: system, address: 98, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: false }
   - { key: bus_voltage_n,     name: N-Bus Voltage,          grp: system, address: 99, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: false }
+  - { key: boost_temp,        name: Boost Temperature,      grp: system, address: 95, dtype: u16, scale: 0.1, unit: "°C", kind: gauge, verified: false, description: "Temperature 3 (boost). From Growatt protocol, verify on device." }
 
   # --- 5. SPH storage / battery / house (input registers 1000+, unverified) ---
-  - { key: storage_status,    name: Storage Work Mode,      grp: battery, address: 1000, dtype: u16, scale: 1,    unit: "",   kind: state, verified: false }
+  - { key: storage_status,    name: Storage Work Mode,      grp: battery, address: 1000, dtype: u16, scale: 1,    unit: "",   kind: state, verified: false, description: "System work mode: 0 waiting, 1 self-test, 3 fault, 4 flash, 5-8 normal (PV/battery online). From Growatt protocol, verify on device." }
   - { key: battery_discharge_power, name: Battery Discharge Power, grp: battery, address: 1009, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false }
   - { key: battery_charge_power,    name: Battery Charge Power,    grp: battery, address: 1011, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false }
-  - { key: battery_voltage,   name: Battery Voltage,        grp: battery, address: 1013, dtype: u16, scale: 0.01, unit: V,    kind: gauge, verified: false }
+  - { key: battery_voltage,   name: Battery Voltage,        grp: battery, address: 1013, dtype: u16, scale: 0.1,  unit: V,    kind: gauge, verified: false, description: "Vbat, 0.1 V per protocol. From Growatt protocol, verify on device." }
   - { key: battery_soc,       name: Battery SOC,            grp: battery, address: 1014, dtype: u16, scale: 1,    unit: "%",  kind: gauge, verified: false }
   - { key: battery_temp,      name: Battery Temperature,    grp: battery, address: 1040, dtype: u16, scale: 0.1,  unit: "°C", kind: gauge, verified: false }
   - { key: grid_import_power, name: Grid Import Power,      grp: grid,    address: 1021, dtype: u32, scale: 0.1,  unit: W,    kind: gauge, verified: false }
@@ -71,3 +76,7 @@ registers:
   - { key: charge_total,      name: Battery Charge Lifetime,    grp: energy, address: 1058, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
   - { key: load_today,        name: House Consumption Today,    grp: energy, address: 1060, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: false }
   - { key: load_total,        name: House Consumption Lifetime, grp: energy, address: 1062, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false }
+
+  # --- 7. SPH BMS and control (unverified, disabled by default: separate read blocks) ---
+  - { key: battery_soh,       name: Battery State of Health, grp: battery, address: 1092, dtype: u16, scale: 1, unit: "%", kind: gauge, enabled: false, verified: false, description: "BMS SOH. From Growatt protocol, verify on device (needs a BMS-connected battery)." }
+  - { key: priority_mode,     name: Priority Mode,           grp: system,  address: 1044, fc: 3, dtype: u16, scale: 1, unit: "", kind: state, enabled: false, verified: false, description: "Holding register: 0 load first, 1 battery first, 2 grid first. From Growatt protocol, verify on device." }

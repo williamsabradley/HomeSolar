@@ -49,7 +49,8 @@ pub async fn wait_for_schema(pool: &PgPool) -> anyhow::Result<()> {
     }
 }
 
-/// Upsert registers.yaml into `tags` by key. Existing rows keep their `enabled` flag.
+/// Upsert registers.yaml into `tags` by key. Existing rows keep their `enabled` flag, and rows
+/// edited in the UI (`user_modified`, migration 0102) are left untouched.
 pub async fn seed_tags(pool: &PgPool, path: &str) -> anyhow::Result<usize> {
     let file = RegisterFile::load(path)?;
     let mut tx = pool.begin().await?;
@@ -59,7 +60,8 @@ pub async fn seed_tags(pool: &PgPool, path: &str) -> anyhow::Result<usize> {
                VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)
                ON CONFLICT (key) DO UPDATE SET name=EXCLUDED.name, grp=EXCLUDED.grp, address=EXCLUDED.address,
                  fc=EXCLUDED.fc, dtype=EXCLUDED.dtype, scale=EXCLUDED.scale, unit=EXCLUDED.unit, kind=EXCLUDED.kind,
-                 verified=EXCLUDED.verified, description=EXCLUDED.description"#,
+                 verified=EXCLUDED.verified, description=EXCLUDED.description
+               WHERE NOT tags.user_modified"#,
         )
         .bind(&r.key)
         .bind(&r.name)
