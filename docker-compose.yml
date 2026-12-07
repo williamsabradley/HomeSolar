@@ -6,7 +6,7 @@ x-app-env: &app-env
   TZ: ${TZ:-UTC}
   RUST_LOG: ${RUST_LOG:-info}
   SIMULATOR: ${SIMULATOR:-0}
-  MODBUS_HOST: ${MODBUS_HOST:-}
+  MODBUS_HOST: ${MODBUS_HOST:-10.1.1.7}
   MODBUS_PORT: ${MODBUS_PORT:-502}
   MODBUS_UNIT_ID: ${MODBUS_UNIT_ID:-1}
   POLL_INTERVAL_S: ${POLL_INTERVAL_S:-5}
@@ -36,8 +36,8 @@ services:
     environment:
       <<: *app-env
       HTTP_PORT: "9000"
-      ADMIN_USER: ${ADMIN_USER:-admin}
-      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-test-password}
+      ADMIN_USER: ${ADMIN_USER:?set ADMIN_USER in .env}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:?set ADMIN_PASSWORD in .env}
       SESSION_SECRET: ${SESSION_SECRET:-}
       MAX_DB_GB: ${MAX_DB_GB:-10}
     ports:

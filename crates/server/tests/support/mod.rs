@@ -10,6 +10,10 @@ use serde_json::Value;
 use sqlx::PgPool;
 use tower::ServiceExt;
 
+/// Throwaway login used only by tests.
+pub const TEST_USER: &str = "admin";
+pub const TEST_PASSWORD: &str = "test-password";
+
 pub struct TestApp {
     pub app: Router,
     pub pool: PgPool,
@@ -39,7 +43,7 @@ pub async fn setup() -> Option<TestApp> {
     cfg.database_url = url;
     cfg.web_dir = std::env::temp_dir().display().to_string();
     common::settings::seed_defaults(&pool, &cfg).await.unwrap();
-    server::auth::ensure_admin(&pool, "admin", "test-password")
+    server::auth::ensure_admin(&pool, TEST_USER, TEST_PASSWORD)
         .await
         .unwrap();
     let state = server::AppState::new(pool.clone(), cfg);
@@ -62,7 +66,7 @@ impl TestApp {
                 Request::post("/api/auth/login")
                     .header(header::CONTENT_TYPE, "application/json")
                     .body(Body::from(
-                        r#"{"username":"admin","password":"test-password"}"#,
+                        format!(r#"{{"username":"{TEST_USER}","password":"{TEST_PASSWORD}"}}"#),
                     ))
                     .unwrap(),
             )

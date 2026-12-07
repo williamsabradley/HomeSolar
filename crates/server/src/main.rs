@@ -8,6 +8,10 @@ use server::{app, auth, jobs, AppState};
 async fn main() -> anyhow::Result<()> {
     common::init_tracing();
     let cfg = Config::from_env();
+    anyhow::ensure!(
+        !cfg.admin_password.is_empty(),
+        "ADMIN_PASSWORD is not set: put ADMIN_USER/ADMIN_PASSWORD in the env file (never in git)"
+    );
     let pool = common::db::connect(&cfg.database_url, 16).await?;
     common::db::migrate(&pool).await?;
     let n = common::db::seed_tags(&pool, &cfg.registers_file).await?;

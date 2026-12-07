@@ -23,6 +23,10 @@ pub struct Config {
     pub poll_interval_s: f64,
 }
 
+/// The owner's Growatt MOD TL3-XH (Modbus TCP gateway). Set MODBUS_HOST to override; the
+/// collector falls back to the simulator only when SIMULATOR=1 or the host is empty.
+pub const DEFAULT_MODBUS_HOST: &str = "10.1.1.7";
+
 fn var(name: &str, default: &str) -> String {
     env::var(name)
         .ok()
@@ -52,13 +56,14 @@ impl Config {
             http_port: parse("HTTP_PORT", 9000),
             simulator: matches!(var("SIMULATOR", "0").as_str(), "1" | "true" | "yes"),
             admin_user: var("ADMIN_USER", "admin"),
-            admin_password: var("ADMIN_PASSWORD", "test-password"),
+            // No default: the real login must come from the (git-ignored) env file.
+            admin_password: var("ADMIN_PASSWORD", ""),
             session_secret: var("SESSION_SECRET", ""),
             max_db_gb: parse("MAX_DB_GB", 10.0),
             registers_file: var("REGISTERS_FILE", "registers.yaml"),
             web_dir: var("WEB_DIR", "web/dist"),
             timezone,
-            modbus_host: var("MODBUS_HOST", ""),
+            modbus_host: var("MODBUS_HOST", DEFAULT_MODBUS_HOST),
             modbus_port: parse("MODBUS_PORT", 502),
             modbus_unit_id: parse("MODBUS_UNIT_ID", 1),
             poll_interval_s: parse("POLL_INTERVAL_S", 5.0),
