@@ -20,12 +20,28 @@ Tags can be given by id or by key.
 | GET | /dashboards | | `Dashboard[]` |
 
 ## Unit contracts (to implement)
-**Unit 2: tags and settings** (`routes/tags.rs`, `routes/settings.rs`)
-- `GET /tags/:id`
-- `PUT /tags/:id`: partial `{name,grp,unit,scale,enabled,kind,description}`
-- `POST /tags`: new modbus tag
-- `DELETE /tags/:id`: removes the tag. Its samples are kept until rollover.
-- `POST /modbus/test-read`: body `{address,count,fc}` or `{tag_id}`, returns `{words:[u16], value?}`. Uses the saved connection and fails gracefully when simulator=true or the inverter is unreachable.
+**Unit 2: tags and settings** (`routes/tags.rs`, `routes/settings.rs`, migration `0102_tags_user.sql`)
+- Tag rows (`GET /tags`, `GET /tags/:id`, and the write responses) also carry `user_modified: bool`.
+  A seeded tag whose yaml-managed fields (anything except `enabled`) are edited through the API gets
+  `user_modified=true`, and registers.yaml re-seeding then skips it. `enabled` is never overwritten by seeding.
+- `GET /tags/:id`: `:id` is an id or a key. Unknown gives 404.
+- `PUT /tags/:id`: partial `{name,grp,unit,scale,enabled,kind,description,address,fc,dtype,user_modified}`.
+  Validation (400): kind in gauge|counter|daily|state, dtype in u16|i16|u32|i32, fc in 3|4,
+  address 0..65535 (it must fit the dtype's words), scale finite and non-zero, name/grp non-empty.
+  address/fc/dtype are rejected for virtual tags. `{"user_modified": false}` hands the row back to registers.yaml on the next start.
+- `POST /tags`: `{key,name,address,dtype, grp?="custom", fc?=4, scale?=1, unit?, kind?="gauge", enabled?=true, description?}`
+  creates a modbus tag (verified=false, user_modified=true). The key is 1-64 chars of `[a-z0-9_]` and must not
+  start with a digit. A duplicate key gives 400.
+- `DELETE /tags/:id[?force=true]`: removes the tag (tag_latest cascades). Its samples are kept until rollover.
+  Keys defined in registers.yaml need `force=true`, because they are re-created on the next start; otherwise
+  400. Virtual tags give 400 (use /virtuals). Returns `{ok,id,key}`.
+- `POST /modbus/test-read`: body `{tag_id}` (id or key) or `{address, count?=words(dtype)|1, fc?=4, dtype?, scale?=1}`
+  (count 1..125). It opens a short-lived Modbus TCP connection using the saved settings (5 s timeout) and returns
+  `{fc,address,count,words:[u16],raw?,value?,ms}`, where `raw` is the decoded value and `value` is raw×scale.
+  It tries the read even when simulator=true, provided a host is set. With no host, or when the inverter is
+  unreachable, times out or returns a Modbus exception, it gives 400 with a clear message.
+- `PUT /settings/modbus` validates: host is a hostname/IP (it may be empty only when simulator=true),
+  port 1..65535, unit_id 1..247, poll_interval_s 1..3600. A bad shape gives 400.
 
 **Unit 3: resolution tiers** (`routes/series.rs`, `tiering.rs`, `db/migrations/0103_*.sql`)
 - `/series` behaves as above, with tier chosen automatically from raw/1m/15m/1h/1d (`tier` query param forces one).
