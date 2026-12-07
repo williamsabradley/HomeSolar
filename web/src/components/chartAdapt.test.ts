@@ -30,4 +30,15 @@ describe('adaptOption', () => {
     expect(adaptOption({ legend: v }, true).legend).toBe(v);
     expect(adaptOption({ series: [] }, true)).toEqual({ series: [] });
   });
+
+  it('keeps edge x labels inside and makes room for y-axis names under a top legend', () => {
+    const o = { legend: { top: 0 }, grid: { top: 30, left: 8 }, xAxis: { type: 'time', axisLabel: { color: '#aaa' } }, yAxis: [{ name: 'kWh' }] };
+    expect(adaptOption(o, false).xAxis).toEqual({ type: 'time', axisLabel: { alignMinLabel: 'left', alignMaxLabel: 'right', color: '#aaa' } });
+    expect(adaptOption(o, false).grid).toEqual({ top: 44, left: 8 });
+    expect(adaptOption(o, true).grid).toEqual({ top: 44, left: 8 });
+    expect(adaptOption({ ...o, yAxis: { name: '%', nameLocation: 'middle' } }, true).grid).toBe(o.grid);
+    // No axis name, or a legend at the bottom: grid untouched.
+    expect(adaptOption({ ...o, yAxis: {} }, true).grid).toBe(o.grid);
+    expect(adaptOption({ ...o, legend: { top: 'bottom' } }, true).grid).toBe(o.grid);
+  });
 });
