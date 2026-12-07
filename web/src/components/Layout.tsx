@@ -9,6 +9,7 @@ const NAV = [
   { to: '/dashboards', label: 'Dashboards' },
   { to: '/trends', label: 'Trends' },
   { to: '/reports', label: 'Energy' },
+  { to: '/forecast', label: 'Forecast' },
   { to: '/events', label: 'Events' },
   { to: '/virtual', label: 'Virtual tags' },
   { to: '/storage', label: 'Storage' },

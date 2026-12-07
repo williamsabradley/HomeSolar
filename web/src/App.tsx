@@ -7,6 +7,7 @@ import DashboardsPage from './pages/DashboardsPage';
 import DashboardPage from './pages/DashboardPage';
 import TrendsPage from './pages/TrendsPage';
 import ReportsPage from './pages/ReportsPage';
+import ForecastPage from './pages/ForecastPage';
 import EventsPage from './pages/EventsPage';
 import StoragePage from './pages/StoragePage';
 import SettingsPage from './pages/SettingsPage';
@@ -24,6 +25,7 @@ function Protected() {
         <Route path="/d/:slug" element={<DashboardPage />} />
         <Route path="/trends" element={<TrendsPage />} />
         <Route path="/reports" element={<ReportsPage />} />
+        <Route path="/forecast" element={<ForecastPage />} />
         <Route path="/events" element={<EventsPage />} />
         <Route path="/virtual" element={<VirtualTagsPage />} />
         <Route path="/storage" element={<StoragePage />} />
