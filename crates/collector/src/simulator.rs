@@ -237,13 +237,17 @@ impl Simulator {
                 "ipm_temp" => 30.0 + 22.0 * (ac / PV_PEAK_W),
                 "bus_voltage_p" => 380.0,
                 "bus_voltage_n" => 380.0,
+                "boost_temp" => 29.0 + 15.0 * (ac / PV_PEAK_W),
+                "battery_soh" => 98.0,
+                "priority_mode" => 0.0,
                 "storage_status" => {
+                    // Growatt SPH work mode: 5-8 = normal operation (see registers.yaml)
                     if charge > 0.0 {
-                        2.0
+                        6.0
                     } else if discharge > 0.0 {
-                        3.0
+                        7.0
                     } else {
-                        1.0
+                        5.0
                     }
                 }
                 "battery_discharge_power" => discharge,
