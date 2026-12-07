@@ -70,7 +70,9 @@ export interface Dashboard {
   title: string;
   position: number;
   widgets: WidgetDef[];
-  options: { range?: string; refresh_s?: number } & Record<string, unknown>;
+  options: { range?: string | { from: string | number; to?: string | number }; refresh_s?: number } & Record<string, unknown>;
+  created_at?: string;
+  updated_at?: string;
 }
 
 /** A relative or absolute time range used by dashboards, widgets and trends. */

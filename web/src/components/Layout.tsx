@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import { useEffect, type ReactNode } from 'react';
 import { NavLink } from 'react-router-dom';
 import { useAuth } from '../api/auth';
 import { api } from '../api/client';
@@ -17,7 +17,12 @@ const NAV = [
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
-  const { data: dashboards } = useAsync(() => api.dashboards(), [], 60_000);
+  const { data: dashboards, reload } = useAsync(() => api.dashboards(), [], 60_000);
+  // Dashboard pages fire this after creating, renaming, reordering or deleting dashboards.
+  useEffect(() => {
+    window.addEventListener('hs:dashboards-changed', reload);
+    return () => window.removeEventListener('hs:dashboards-changed', reload);
+  }, [reload]);
   return (
     <div className="app">
       <aside className="sidebar">

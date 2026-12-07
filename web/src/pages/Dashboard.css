@@ -1,0 +1,82 @@
+/* Unit 6: dashboard list, dashboard page, widget dialog. Uses the theme variables from styles.css. */
+.small { font-size: 0.82rem; }
+
+.hs-dash-head { display: flex; flex-wrap: wrap; align-items: center; gap: 0.75rem; margin-bottom: 0.75rem; }
+.hs-dash-head h1 { margin: 0; flex: 1; min-width: 10rem; }
+.hs-dash-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.hs-title-input { flex: 1; min-width: 12rem; font-size: 1.25rem; font-weight: 600; }
+.hs-dash-msg { background: var(--panel-2); border: 1px solid var(--border); border-left: 3px solid var(--battery); border-radius: 6px; padding: 0.45rem 0.75rem; margin-bottom: 0.75rem; cursor: pointer; }
+.hs-dash-msg.error { border-left-color: var(--danger); color: var(--danger); }
+.hs-dash-hint { margin: -0.25rem 0 0.5rem; }
+.hs-inline { flex-direction: row; align-items: center; gap: 0.3rem; }
+.hs-range { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+.hs-range-custom { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 0.3rem; }
+.hs-empty { text-align: center; padding: 2.5rem 1rem; max-width: 640px; margin: 2rem auto; }
+.hs-empty p { margin: 0 0 1.25rem; }
+
+/* grid */
+.hs-dash.editing .hs-grid { background-image: linear-gradient(var(--panel-2) 1px, transparent 1px); background-size: 100% 72px; border-radius: 10px; min-height: 200px; }
+.hs-dash.editing .hs-frame { border-style: dashed; }
+.hs-dash.editing .hs-frame-head { cursor: move; }
+.hs-dash.editing .hs-frame-actions, .hs-dash.editing .hs-frame-actions button { cursor: pointer; }
+.react-grid-item.react-grid-placeholder { background: var(--accent); opacity: 0.15; border-radius: 10px; }
+.react-grid-item > .react-resizable-handle::after { border-color: var(--muted); }
+
+/* kiosk / full screen */
+body.hs-kiosk .sidebar { display: none; }
+body.hs-kiosk .app { grid-template-columns: 1fr; }
+body.hs-kiosk .content { padding: 0.75rem; }
+.hs-dash.kiosk { max-width: none; }
+
+/* list */
+.hs-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
+.hs-tabs button { background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 0.5rem 0.9rem; color: var(--muted); }
+.hs-tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
+.hs-dash-cards { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.hs-dash-card { display: flex; flex-direction: column; gap: 0.5rem; }
+.hs-dash-card.dragging { opacity: 0.5; }
+.hs-dash-card-head { display: flex; align-items: center; gap: 0.5rem; }
+.hs-dash-card-title { font-size: 1.05rem; font-weight: 600; color: var(--text); text-decoration: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hs-dash-card-title:hover { color: var(--accent); }
+.hs-grip { cursor: grab; color: var(--muted); user-select: none; letter-spacing: -0.2em; }
+.hs-dash-card-actions { display: flex; flex-wrap: wrap; gap: 0.3rem; margin-top: auto; }
+.hs-dash-card-actions button { padding: 0.25rem 0.6rem; font-size: 0.85rem; }
+
+/* modal */
+.hs-modal-back { position: fixed; inset: 0; background: rgba(0, 0, 0, 0.55); display: grid; place-items: center; z-index: 1000; padding: 1rem; }
+.hs-modal { background: var(--panel); border: 1px solid var(--border); border-radius: 10px; width: min(460px, 100%); max-height: calc(100vh - 2rem); display: flex; flex-direction: column; }
+.hs-modal.wide { width: min(1100px, 100%); }
+.hs-modal-head { display: flex; align-items: center; justify-content: space-between; padding: 0.75rem 1rem; border-bottom: 1px solid var(--border); }
+.hs-modal-head h2 { margin: 0; }
+.hs-modal-body { padding: 1rem; overflow: auto; flex: 1; min-height: 0; }
+.hs-modal-foot { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
+
+/* widget dialog */
+.hs-type-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.6rem; }
+.hs-type-card { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; text-align: left; padding: 0.75rem; min-height: 7rem; }
+.hs-type-card strong { color: var(--accent); }
+.hs-dlg-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1rem; }
+.hs-dlg-form { display: flex; flex-direction: column; gap: 0.75rem; min-width: 0; }
+.hs-dlg-row { display: flex; flex-wrap: wrap; gap: 0.6rem; }
+.hs-dlg-row > label { min-width: 9rem; }
+.hs-dlg-options { border: 1px solid var(--border); border-radius: 8px; padding: 0.6rem 0.75rem 0.75rem; margin: 0; }
+.hs-dlg-options legend { color: var(--muted); padding: 0 0.3rem; }
+.hs-dlg-preview { display: flex; flex-direction: column; gap: 0.4rem; min-width: 0; }
+.hs-dlg-preview-box { height: 300px; position: sticky; top: 0; }
+.hs-tagpicker { display: flex; flex-direction: column; gap: 0.5rem; }
+.hs-chips { display: flex; flex-wrap: wrap; gap: 0.3rem; }
+.hs-chip { display: inline-flex; align-items: center; gap: 0.3rem; background: var(--panel-2); border: 1px solid var(--border); border-radius: 999px; padding: 0.1rem 0.6rem; font-size: 0.85rem; }
+.hs-chip button.link { color: var(--muted); }
+.hs-taglist { max-height: 240px; overflow: auto; border: 1px solid var(--border); border-radius: 8px; padding: 0.25rem; }
+.hs-tagrow { display: grid; grid-template-columns: auto minmax(0, 1fr) auto 3.5rem; align-items: center; gap: 0.5rem; flex-direction: row; padding: 0.25rem 0.4rem; border-radius: 6px; color: var(--text); cursor: pointer; }
+.hs-tagrow:hover { background: var(--panel-2); }
+.hs-tagrow.off { opacity: 0.6; }
+.hs-tagrow code { font-size: 0.8rem; }
+.hs-tagname { display: flex; gap: 0.4rem; align-items: center; min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+
+@media (max-width: 800px) {
+  .hs-dlg-cols { grid-template-columns: 1fr; }
+  .hs-dlg-preview-box { position: static; height: 240px; }
+  .hs-tagrow { grid-template-columns: auto minmax(0, 1fr) auto; }
+  .hs-tagrow code { display: none; }
+}

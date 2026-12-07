@@ -4,6 +4,14 @@ import { api, get, qs } from '../../api/client';
 import type { Latest, SeriesResponse, Tag, TimeRange } from '../../api/types';
 import { clampPoints } from './range';
 
+/** Window event that makes every mounted widget re-fetch its data (keeping old data visible). */
+export const REFRESH_EVENT = 'hs:widgets-refresh';
+
+/** Ask all mounted widgets to reload now (used by dashboards' refresh button / auto-refresh). */
+export function refreshWidgets(): void {
+  window.dispatchEvent(new Event(REFRESH_EVENT));
+}
+
 /** GET /api/series, abortable. */
 export function fetchSeries(
   tags: string[],
@@ -70,6 +78,14 @@ export function useSeries(
     const t = setInterval(() => setTick((n) => n + 1), opts.refreshMs);
     return () => clearInterval(t);
   }, [opts.refreshMs, enabled]);
+
+  // Dashboard-driven refresh (auto-refresh interval or the refresh button), see refreshWidgets().
+  useEffect(() => {
+    if (!enabled) return;
+    const f = () => setTick((n) => n + 1);
+    window.addEventListener(REFRESH_EVENT, f);
+    return () => window.removeEventListener(REFRESH_EVENT, f);
+  }, [enabled]);
 
   return { data, error, loading, reload: () => setTick((n) => n + 1) };
 }
@@ -140,10 +156,16 @@ function pollLatest() {
     .finally(() => latestSubs.forEach((f) => f(latestSnap)));
 }
 
+function refreshLatest() {
+  if (latestSubs.size > 0) pollLatest();
+}
+
 /** Latest value per tag key, refreshed every 5 s while any widget uses it. */
 export function useLatest(): LatestSnapshot & { loading: boolean } {
   const [snap, setSnap] = useState<LatestSnapshot>(latestSnap);
   useEffect(() => {
+    // A dashboard refresh also re-polls latest values (same function, so it is registered once).
+    window.addEventListener(REFRESH_EVENT, refreshLatest);
     latestSubs.add(setSnap);
     if (!latestTimer) {
       pollLatest();

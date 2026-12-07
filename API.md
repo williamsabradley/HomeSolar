@@ -17,7 +17,7 @@ Tags can be given by id or by key.
 | GET | /series | `tags,from,to,points` | `SeriesResponse {tier,bucket_s,from,to,series:[{tag_id,key,name,unit,points:[[ts_ms,avg,min,max]]}]}` |
 | GET/PUT | /settings/modbus | `ModbusSettings {host,port,unit_id,poll_interval_s,simulator}` | same |
 | GET | /collector/status | | `CollectorStatus` (see Unit 1) |
-| GET | /dashboards | | `Dashboard[]` |
+| GET | /dashboards | | `Dashboard[]` (unit 6 below) |
 
 ## Unit contracts (to implement)
 **Unit 1: Modbus collector** (`crates/collector`, no HTTP routes of its own)
@@ -102,13 +102,19 @@ Tags can be given by id or by key.
 - `GET /energy/csv?...` returns the same report as CSV (`Content-Disposition: attachment`): header `date,start,end,generation_kwh,consumption_kwh,import_kwh,export_kwh,charge_kwh,discharge_kwh,pv1_kwh,pv2_kwh,self_consumption_kwh,self_consumption_pct,self_sufficiency_pct,peak_power_w`, one line per row, then a `total` line. Nulls are empty.
 - `GET /energy/summary[?tz]` returns `{tz, today, yesterday, week, month, year, lifetime}`: a `Row` for each current period (whole calendar period, data up to now) and `lifetime`, the fields from the latest lifetime counter readings (`tag_latest`; no `peak_power_w`).
 
-**Unit 6: dashboards** (`routes/dashboards.rs`)
-- `GET /dashboards/:slug`
-- `POST /dashboards` takes `{title}` and returns a Dashboard (slug generated).
-- `PUT /dashboards/:id` takes `{title?,widgets?,options?}`.
-- `DELETE /dashboards/:id`
-- `PUT /dashboards/order` takes `[id,...]`.
-- `POST /dashboards/:id/duplicate`
+**Unit 6: dashboards** (`routes/dashboards.rs`; UI `pages/Dashboards*.tsx`, `pages/Dashboard*.tsx`)
+- `Dashboard` is `{id, slug, title, position, widgets: WidgetDef[], options, created_at, updated_at}` (see web/src/api/types.ts). `GET /dashboards` lists them by `position` (the nav order).
+  `WidgetDef` is `{id, type, title, tags:[key], x, y, w, h, options}` on a 12-column grid (row height 60 px). `options` holds `range` (`'24h'`-style duration, `'now-6h'`, or `{from,to}` absolute epoch ms) and `refresh_s` (0 = off).
+- `GET /dashboards/:slug`: by slug, falling back to a numeric id. Unknown gives 404.
+- `POST /dashboards` takes `{title, widgets?, options?, slug?}` and returns the Dashboard, appended last. The slug is generated from the title (lowercase `[a-z0-9-]`, max 48 chars, accents folded) and made unique with `-2`, `-3`, …; `order` and `import` are reserved.
+- `PUT /dashboards/:id` takes `{title?, widgets?, options?, slug?}` (partial) and bumps `updated_at`. Renaming keeps the slug; pass `slug` to change it (400 when taken or malformed).
+  Validation (400): title a non-empty string ≤ 100 chars; widgets an array (≤ 200) of objects with a non-empty string `id` (unique) and `type`, numeric `x`,`y` ≥ 0 and `w`,`h` > 0, optional string `title`, string-array `tags` and object `options` (missing ones are filled in as `""`, `[]`, `{}`; extra fields are kept); options an object with `range` a string or `{from,to}` and `refresh_s` 0..86400. Malformed JSON also gives 400.
+- `DELETE /dashboards/:id` returns `{ok, id, slug}` (404 if unknown).
+- `PUT /dashboards/order` takes `[id, …]`: listed dashboards get positions 0..n in that order, unlisted ones follow in their previous order. Unknown or repeated ids give 400. Returns the reordered `Dashboard[]`.
+- `POST /dashboards/:id/duplicate` copies widgets and options into "`<title>` (copy)" with a new slug, appended last.
+- `GET /dashboards/:id/export` returns `{format:"homesolar-dashboard", version:1, exported_at, slug, title, widgets, options}` (with `Content-Disposition: attachment`).
+- `POST /dashboards/import` takes such an export (or any `{title, widgets?, options?}`), validates it like `POST`, and creates a new dashboard appended last. The exported slug is kept when it is free, otherwise one is derived from the title. A wrong `format` or a `version` > 1 gives 400.
+- UI: `/dashboards` (cards with create/rename/duplicate/delete/reorder by drag or arrows/import/export, and a "Widget gallery" tab at `?tab=gallery`); `/d/:slug` (view/edit toggle, drag/resize, add/edit/duplicate/remove widgets, save/cancel with an unsaved-changes guard). The range picker and auto-refresh are saved into `options` (staged until Save while editing). `?from=&to=` in the URL overrides the saved range ("Share" copies such a link); `?kiosk=1` opens in kiosk mode (sidebar hidden; the ⛶ button also requests browser full screen). Below ~700 px of width the grid stacks to one column. After changes the UI fires the window event `hs:dashboards-changed`, which makes the nav reload. Auto-refresh dispatches `hs:widgets-refresh` (`refreshWidgets()` in `widgets/lib/data.ts`), which makes every mounted widget re-fetch.
 
 **Unit 7: chart widgets** (`web/src/widgets/`, no HTTP routes of its own)
 - `import './widgets'` registers the types `line bar gauge stat pie heatmap scatter table sankey text`; use `getWidget(type)` / `listWidgets()`. Each has `label`, `description`, `defaultSize`, `maxTags` (gauge/stat/heatmap 1, scatter 2, sankey 6, text 0), `component` (`{def, range, width?, height?}`) and `optionsEditor` (`{def, onChange}`). Widgets fill 100% of their container; wrap them in the exported `WidgetFrame` (`title`, `actions`, `children`).
