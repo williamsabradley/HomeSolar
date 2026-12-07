@@ -343,11 +343,58 @@ async fn csv_export_shape_tiers_and_cap() {
     assert!(h.contains_key("x-truncated-at"));
     let (_, h, body) = raw(
         &t,
-        &format!("/api/trends/export.csv?tags=pv_power&from={f}&tier=1m&max_rows=5"),
+        &format!(
+            "/api/trends/export.csv?tags=pv_power&from={}&tier=1m&max_rows=5",
+            base.timestamp_millis()
+        ),
     )
     .await;
-    assert!(lines(&body).len() - 1 <= 5);
+    // Cut on a bucket boundary: exactly 5 whole minute rows.
+    let ls = lines(&body);
+    assert_eq!(ls.len() - 1, 5, "{body}");
     assert_eq!(h["x-truncated"], "true");
+    let t0 = DateTime::parse_from_rfc3339(ls[1].split(',').next().unwrap()).unwrap();
+    let t4 = DateTime::parse_from_rfc3339(ls[5].split(',').next().unwrap()).unwrap();
+    assert_eq!((t4 - t0).num_seconds(), 240);
+    let cut = DateTime::parse_from_rfc3339(h["x-truncated-at"].to_str().unwrap()).unwrap();
+    assert_eq!((cut - t4).num_seconds(), 60);
+    // A cap that fits every row is not reported as truncated.
+    let (_, h, body) = raw(
+        &t,
+        &format!("/api/trends/export.csv?tags=pv_power&from={f}&tier=1m&max_rows=100"),
+    )
+    .await;
+    assert_eq!(h["x-truncated"], "false");
+    assert!(lines(&body).len() - 1 <= 61);
+
+    // Rows are distinct timestamps across tags: two tags sampled 5 s apart give 720 rows, so a
+    // 500-row cap truncates although neither tag alone has 500 samples.
+    insert_at(
+        &t,
+        "ac_power",
+        base + chrono::Duration::seconds(5),
+        360,
+        10,
+        |_| 1.0,
+    )
+    .await;
+    let (_, h, body) = raw(
+        &t,
+        &format!("/api/trends/export.csv?tags=pv_power,ac_power&from={f}&tier=raw&max_rows=500"),
+    )
+    .await;
+    assert_eq!(lines(&body).len() - 1, 500);
+    assert_eq!(h["x-truncated"], "true");
+    let last = DateTime::parse_from_rfc3339(lines(&body)[500].split(',').next().unwrap()).unwrap();
+    let cut = DateTime::parse_from_rfc3339(h["x-truncated-at"].to_str().unwrap()).unwrap();
+    assert_eq!((cut - last).num_seconds(), 5);
+    let (_, h, body) = raw(
+        &t,
+        &format!("/api/trends/export.csv?tags=pv_power,ac_power&from={f}&tier=raw"),
+    )
+    .await;
+    assert_eq!(lines(&body).len() - 1, 720);
+    assert_eq!(h["x-truncated"], "false");
 
     // Errors.
     for q in [

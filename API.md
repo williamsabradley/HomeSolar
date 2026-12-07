@@ -147,7 +147,8 @@ Tags can be given by id or by key.
   - Rows: with `tier` and no `points`, that tier's native rows: `raw` = every stored sample, `1m`/`15m`/`1h` = one row per aggregate bucket, `1d` = local days
     (read from `samples_1h` like `/series`). Otherwise (`points`, default 1000) the rows are chosen and re-bucketed exactly like `/series` (automatic tier,
     or the forced `tier`) to at most `points` rows. An unknown tier gives 400.
-  - Row cap: at most 500 000 rows (`max_rows` lowers it, 1..500000). A longer export ends early, and the response has `X-Truncated: true` and
+  - Row cap: at most 500 000 rows (`max_rows` lowers it, 1..500000; rows are distinct timestamps across the tags). A longer export ends early
+    (bucketed exports on a bucket boundary, so the last row is a whole bucket), and the response has `X-Truncated: true` and
     `X-Truncated-At: <local ISO time of the first row left out>`. Every response carries `X-Tier`, `X-Bucket-S` (0 = raw samples) and `X-Row-Cap`.
 - `GET /trends/stats?tags&from&to&points&tier` returns `{from, to, tier, bucket_s, stats:[TagStats]}`. The tier is chosen like `/series` with `points`
   (default 2000, so 24 h windows read raw samples and 7 d windows 1-minute aggregates), or forced with `tier`; `bucket_s` is its native bucket (0 = raw).

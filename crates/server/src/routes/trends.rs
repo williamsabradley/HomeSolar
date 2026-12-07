@@ -261,6 +261,16 @@ async fn name_taken(pool: &PgPool, name: &str, except: Option<i32>) -> AppResult
     Ok(())
 }
 
+/// A concurrent insert/rename can still hit the unique index on `lower(name)`: report it as 400.
+fn duplicate_name(e: sqlx::Error, name: &str) -> AppError {
+    match &e {
+        sqlx::Error::Database(d) if d.code().as_deref() == Some("23505") => {
+            bad(format!("a trend named {name:?} already exists"))
+        }
+        _ => e.into(),
+    }
+}
+
 fn parse_id(id: &str) -> AppResult<i32> {
     id.parse().map_err(|_| AppError::NotFound)
 }
@@ -303,7 +313,8 @@ async fn create(State(st): State<AppState>, body: Bytes) -> AppResult<Json<Saved
     .bind(&name)
     .bind(&config)
     .fetch_one(&st.pool)
-    .await?;
+    .await
+    .map_err(|e| duplicate_name(e, &name))?;
     Ok(Json(row))
 }
 
@@ -332,7 +343,8 @@ async fn update(
     .bind(&name)
     .bind(&config)
     .fetch_optional(&st.pool)
-    .await?
+    .await
+    .map_err(|e| duplicate_name(e, &name))?
     .ok_or(AppError::NotFound)?;
     Ok(Json(row))
 }
@@ -501,7 +513,12 @@ async fn export_plan(
     })
 }
 
-/// For raw exports: the first timestamp beyond the row cap (per tag, the earliest such), if any.
+/// For raw exports: the first timestamp left out by the row cap (rows are distinct timestamps
+/// across all tags), if any.
+///
+/// First bound the search cheaply: the earliest per-tag (cap+1)-th sample (an index scan of at most
+/// `cap` rows per tag) has at least `cap` distinct timestamps before it. Then find the exact
+/// (cap+1)-th distinct timestamp below that bound, which scans at most `tags x cap` rows.
 async fn raw_cutoff(
     pool: &PgPool,
     ids: &[i32],
@@ -509,7 +526,7 @@ async fn raw_cutoff(
     to: DateTime<Utc>,
     cap: i64,
 ) -> AppResult<Option<DateTime<Utc>>> {
-    let cut: Option<DateTime<Utc>> = sqlx::query_scalar(
+    let bound: Option<DateTime<Utc>> = sqlx::query_scalar(
         "SELECT min(c.ts) FROM unnest($1::int4[]) AS t(id) CROSS JOIN LATERAL (
              SELECT ts FROM samples WHERE tag_id = t.id AND ts >= $2 AND ts < $3
              ORDER BY ts OFFSET $4 LIMIT 1) c",
@@ -520,7 +537,54 @@ async fn raw_cutoff(
     .bind(cap)
     .fetch_one(pool)
     .await?;
-    Ok(cut)
+    let Some(bound) = bound else {
+        // No tag has more than `cap` samples, but together they may still have more distinct
+        // timestamps: at most tags x cap rows to look at.
+        return distinct_cutoff(pool, ids, from, to, cap).await;
+    };
+    Ok(Some(
+        distinct_cutoff(pool, ids, from, bound, cap)
+            .await?
+            .unwrap_or(bound),
+    ))
+}
+
+/// The (cap+1)-th distinct sample timestamp of `ids` in `[from, to)`.
+async fn distinct_cutoff(
+    pool: &PgPool,
+    ids: &[i32],
+    from: DateTime<Utc>,
+    to: DateTime<Utc>,
+    cap: i64,
+) -> AppResult<Option<DateTime<Utc>>> {
+    Ok(sqlx::query_scalar(
+        "SELECT ts FROM (SELECT DISTINCT ts FROM samples
+                         WHERE tag_id = ANY($1) AND ts >= $2 AND ts < $3) d
+         ORDER BY ts OFFSET $4 LIMIT 1",
+    )
+    .bind(ids)
+    .bind(from)
+    .bind(to)
+    .bind(cap)
+    .fetch_optional(pool)
+    .await?)
+}
+
+/// Start of the output bucket holding `ts` (same `time_bucket` call as the export query).
+async fn bucket_floor(
+    pool: &PgPool,
+    ts: DateTime<Utc>,
+    bucket_s: i64,
+    tz: &str,
+) -> AppResult<DateTime<Utc>> {
+    Ok(
+        sqlx::query_scalar("SELECT time_bucket(make_interval(secs => $1), $2::timestamptz, $3)")
+            .bind(bucket_s as f64)
+            .bind(ts)
+            .bind(tz)
+            .fetch_one(pool)
+            .await?,
+    )
 }
 
 async fn export_csv(
@@ -541,8 +605,17 @@ async fn export_csv(
             end = c;
         }
     } else {
-        let max_end = from + chrono::Duration::seconds(ep.plan.bucket_s * (cap - 1).max(1));
-        if max_end < to {
+        // Keep `cap` whole output buckets, counted from the one holding `from`; cutting on a
+        // bucket boundary means the last row is never a partial bucket.
+        let first = bucket_floor(&st.pool, from, ep.plan.bucket_s, ep.tz).await?;
+        let max_end = bucket_floor(
+            &st.pool,
+            first + chrono::Duration::seconds(ep.plan.bucket_s * cap),
+            ep.plan.bucket_s,
+            ep.tz,
+        )
+        .await?;
+        if max_end > from && max_end < to {
             end = max_end;
         }
     }
