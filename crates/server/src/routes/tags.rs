@@ -42,12 +42,14 @@ pub fn validate_key(key: &str) -> AppResult<()> {
         && key
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_')
-        && !key.starts_with(|c: char| c.is_ascii_digit());
+        && !key.starts_with(|c: char| c.is_ascii_digit())
+        // Reserved: virtual-tag expressions read these as constants.
+        && !matches!(key, "e" | "pi");
     if ok {
         Ok(())
     } else {
         Err(bad(
-            "key must be 1-64 characters of [a-z0-9_] and must not start with a digit",
+            "key must be 1-64 characters of [a-z0-9_], must not start with a digit, and must not be `e` or `pi` (reserved function or constant names)",
         ))
     }
 }
@@ -345,6 +347,28 @@ async fn remove(
             "{} is defined in registers.yaml and will be re-created on the next restart; \
              disable it instead, or pass ?force=true to delete anyway",
             cur.tag.key
+        )));
+    }
+    // Refuse while a virtual tag's expression references this key (it would silently stop).
+    let exprs: Vec<(String, String)> = sqlx::query_as(
+        "SELECT key, expression FROM tags WHERE source = 'virtual' AND expression IS NOT NULL",
+    )
+    .fetch_all(&st.pool)
+    .await?;
+    let users: Vec<String> = exprs
+        .into_iter()
+        .filter(|(_, e)| {
+            common::expr::Expr::parse(e)
+                .map(|x| x.refs().iter().any(|r| r == &cur.tag.key))
+                .unwrap_or(false)
+        })
+        .map(|(k, _)| k)
+        .collect();
+    if !users.is_empty() {
+        return Err(bad(format!(
+            "{} is used by virtual tag(s) {}; change or delete those first",
+            cur.tag.key,
+            users.join(", ")
         )));
     }
     // Samples have no FK and are kept until rollover; tag_latest cascades.
