@@ -3,6 +3,7 @@ use axum::Router;
 
 use crate::AppState;
 
+pub mod costs; // unit 15
 pub mod dashboards; // unit 6
 pub mod energy; // unit 5
 pub mod events; // unit 10
@@ -31,4 +32,5 @@ pub fn router() -> Router<AppState> {
         .merge(virtuals::router())
         .merge(registers::router())
         .merge(forecast::router())
+        .merge(costs::router())
 }
