@@ -1,5 +1,5 @@
-import { useEffect, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { useEffect, useState, type ReactNode } from 'react';
+import { NavLink, useLocation } from 'react-router-dom';
 import { useAuth } from '../api/auth';
 import { api } from '../api/client';
 import { useAsync } from '../api/hooks';
@@ -17,6 +17,15 @@ const NAV = [
 
 export default function Layout({ children }: { children: ReactNode }) {
   const { user, logout } = useAuth();
+  // Phones: the nav collapses behind a top bar (menu toggle + always-visible Log out).
+  const [menuOpen, setMenuOpen] = useState(false);
+  const { pathname } = useLocation();
+  useEffect(() => setMenuOpen(false), [pathname]);
+  const doLogout = async () => {
+    await logout();
+    // Full reload so no cached page state survives the session.
+    window.location.assign('/login');
+  };
   const { data: dashboards, reload } = useAsync(() => api.dashboards(), [], 60_000);
   // Dashboard pages fire this after creating, renaming, reordering or deleting dashboards.
   useEffect(() => {
@@ -25,7 +34,16 @@ export default function Layout({ children }: { children: ReactNode }) {
   }, [reload]);
   return (
     <div className="app">
-      <aside className="sidebar">
+      <header className="topbar">
+        <button className="menu-toggle" aria-label="Menu" aria-expanded={menuOpen} onClick={() => setMenuOpen((o) => !o)}>
+          {menuOpen ? '✕' : '☰'}
+        </button>
+        <div className="brand">☀ HomeSolar</div>
+        <button className="logout" onClick={doLogout}>
+          Log out
+        </button>
+      </header>
+      <aside className={menuOpen ? 'sidebar open' : 'sidebar'}>
         <div className="brand">☀ HomeSolar</div>
         <nav>
           {NAV.map((n) => (
@@ -42,7 +60,7 @@ export default function Layout({ children }: { children: ReactNode }) {
         </nav>
         <div className="sidebar-foot">
           <span className="muted">{user}</span>
-          <button className="link" onClick={logout}>
+          <button className="logout" onClick={doLogout}>
             Log out
           </button>
         </div>
