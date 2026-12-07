@@ -23,4 +23,5 @@ Self-hosted Growatt SPH (hybrid) monitor. The Rust backend lives in a cargo work
 - Rust: return `AppResult<T>` from handlers and use `AppError` for errors. Use runtime `sqlx::query`/`query_as` (no compile-time macros, since there is no DB at build time). Run `scripts/cargo fmt` and `scripts/cargo clippy`.
 - Integration tests go in `crates/server/tests/*.rs`, using `mod support; support::setup()` (skipped without DATABASE_URL).
 - TS: function components, no `any`. Use `api/client.ts` helpers (`get/post/put/del/qs`) and `useAsync`. Use the CSS variables from `styles.css` (`--solar --battery --grid --load`).
+- Commits: never add a "Co-Authored-By: Claude" trailer or any other Claude attribution to commit messages (the owner asked for this).
 - Login: `admin` / `test-password` (env `ADMIN_USER`/`ADMIN_PASSWORD`).
