@@ -1,5 +1,6 @@
 //! Library half of the server so integration tests can build the router.
 pub mod auth;
+pub mod energy;
 pub mod error;
 pub mod jobs;
 pub mod retention;
