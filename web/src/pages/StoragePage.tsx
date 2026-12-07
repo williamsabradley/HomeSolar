@@ -176,28 +176,24 @@ function TierTable({ info }: { info: StorageInfo }) {
 }
 
 function RolloverInfo({ r }: { r: RolloverSummary | null }) {
-  if (!r) return <p className="muted">No rollover has run yet.</p>;
-  const byTable = new Map<string, { n: number; end: string }>();
+  if (!r) return <p className="muted">No data has been rolled over yet.</p>;
+  const byTable = new Map<string, { n: number; end: number }>();
   for (const d of r.dropped_chunks) {
     const cur = byTable.get(d.table);
-    byTable.set(d.table, {
-      n: (cur?.n ?? 0) + 1,
-      end: !cur || d.range_end > cur.end ? d.range_end : cur.end,
-    });
+    const end = new Date(d.range_end).getTime();
+    byTable.set(d.table, { n: (cur?.n ?? 0) + 1, end: cur ? Math.max(cur.end, end) : end });
   }
   return (
     <div>
       <p style={{ margin: '0 0 0.5rem' }}>
         <strong>{fmtDate(r.ts)}</strong> <span className="muted">(cap {r.max_db_gb} GB)</span>
       </p>
-      <p className={r.still_over_cap ? 'error' : undefined} style={{ margin: '0 0 0.5rem' }}>
-        {r.message}
-      </p>
+      <p style={{ margin: '0 0 0.5rem' }}>{r.message}</p>
       {byTable.size > 0 && (
         <ul style={{ margin: 0 }}>
           {[...byTable].map(([table, v]) => (
             <li key={table}>
-              <code>{table}</code>: {v.n} chunk{v.n === 1 ? '' : 's'} before {fmtDate(v.end)}
+              <code>{table}</code>: {v.n} chunk{v.n === 1 ? '' : 's'} before {new Date(v.end).toLocaleString()}
             </li>
           ))}
         </ul>
@@ -252,7 +248,12 @@ export default function StoragePage() {
           <div className="card">
             <h2>Last rollover</h2>
             <RolloverInfo r={data.last_rollover} />
-            {data.last_check && <p className="muted">Last size check: {fmtDate(data.last_check)}</p>}
+            {data.last_check && (
+              <p className={data.over_cap ? 'error' : 'muted'}>
+                Last size check {fmtDate(data.last_check)}
+                {data.last_message ? `: ${data.last_message}` : ''}
+              </p>
+            )}
             <div className="toolbar" style={{ marginTop: '0.75rem', marginBottom: 0 }}>
               <button className="danger" onClick={runNow} disabled={running}>
                 {running ? 'Running…' : 'Run rollover now'}
@@ -271,14 +272,15 @@ export default function StoragePage() {
             </p>
             <p>
               Every 10 minutes (and a minute after start-up) the database size is compared to the cap. When it is
-              over, whole day-chunks are dropped, oldest first, until the size is below{' '}
+              over, the aggregates are brought up to date and then whole chunks are dropped, oldest first and never
+              before they have been rolled up into the coarser tiers, until the size is below{' '}
               {Math.round(data.target_fraction * 100)}% of the cap, in this order:
             </p>
             <ol>
               <li>raw samples, always keeping the most recent 4 days;</li>
               <li>1-minute aggregate, keeping at least 14 days;</li>
               <li>15-minute aggregate, keeping at least 90 days;</li>
-              <li>only if still over the cap: hourly aggregate, keeping at least 90 days.</li>
+              <li>only if still above the target after that: hourly aggregate, keeping at least 90 days.</li>
             </ol>
             <p className="muted" style={{ marginBottom: 0 }}>
               The daily aggregate is kept forever. If the cap still cannot be met, a warning is logged on the

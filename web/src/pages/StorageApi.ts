@@ -37,6 +37,8 @@ export interface StorageInfo {
   total_bytes: number;
   tables: StorageTable[];
   last_check: string | null;
+  last_message: string | null;
+  over_cap: boolean;
   last_rollover: RolloverSummary | null;
 }
 

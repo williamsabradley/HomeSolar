@@ -36,6 +36,10 @@ struct StorageInfo {
     total_bytes: i64,
     tables: Vec<TableInfo>,
     last_check: Option<DateTime<Utc>>,
+    /// Outcome of the last check by the job or a manual run.
+    last_message: Option<String>,
+    /// Still over the cap after the last check (data inside the keep windows, raise the cap).
+    over_cap: bool,
     last_rollover: Option<RolloverSummary>,
 }
 
@@ -51,6 +55,8 @@ async fn get_storage(State(st): State<AppState>) -> AppResult<Json<StorageInfo>>
         total_bytes,
         tables,
         last_check: status.last_check,
+        last_message: status.last_message,
+        over_cap: status.over_cap,
         last_rollover: status.last_rollover,
     }))
 }
@@ -70,8 +76,9 @@ async fn put_storage(
 }
 
 /// Runs the rollover now (it still only drops data when the database is over the cap).
+/// A failure part-way is still recorded (events and `storage_status`) before the 500.
 /// Returns the summary, which includes `dropped_chunks`.
 async fn run_rollover(State(st): State<AppState>) -> AppResult<Json<RolloverSummary>> {
     let cap = retention::cap_gb(&st.pool, st.cfg.max_db_gb).await?;
-    Ok(Json(retention::run(&st.pool, cap, true).await?))
+    Ok(Json(retention::run(&st.pool, cap).await?))
 }

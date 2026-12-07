@@ -68,6 +68,20 @@ async fn storage_info_cap_validation_and_rollover() {
     assert_eq!(s, 200, "{b}");
     assert_eq!(b["dropped_chunks"].as_array().unwrap().len(), 0);
 
+    // Fully materialize the 1m aggregate so we can check its history survives raw drops.
+    sqlx::query("CALL refresh_continuous_aggregate('samples_1m', NULL, now() - interval '1 day')")
+        .execute(&t.pool)
+        .await
+        .unwrap();
+    let agg_oldest = || async {
+        sqlx::query_scalar::<_, Option<DateTime<Utc>>>("SELECT min(bucket) FROM samples_1m")
+            .fetch_one(&t.pool)
+            .await
+            .unwrap()
+            .unwrap()
+    };
+    let agg_oldest_before = agg_oldest().await;
+
     // A tiny cap (below the API minimum, so set directly) forces a rollover.
     common::settings::set(
         &t.pool,
@@ -143,4 +157,14 @@ async fn storage_info_cap_validation_and_rollover() {
             .all(|d| d["table"] != "samples"),
         "{b}"
     );
+    // Neither run recomputed the aggregate over the dropped raw range (that would empty it).
+    assert_eq!(agg_oldest().await, agg_oldest_before);
+    let (_, b) = t.get("/api/storage").await;
+    assert_eq!(b["over_cap"], true);
+    assert!(b["last_message"].as_str().unwrap().contains("still"), "{b}");
+    // The empty second run did not replace the last real rollover.
+    assert!(!b["last_rollover"]["dropped_chunks"]
+        .as_array()
+        .unwrap()
+        .is_empty());
 }
