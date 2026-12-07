@@ -28,7 +28,7 @@ function Tile({ label, value, sub, color }: { label: string; value: string; sub?
       <div className="muted" style={{ fontSize: '0.85rem' }}>
         {label}
       </div>
-      <div style={{ fontSize: '1.5rem', fontWeight: 600, margin: '0.25rem 0' }}>{value}</div>
+      <div className="stat-value">{value}</div>
       {sub && (
         <div className="muted" style={{ fontSize: '0.8rem' }}>
           {sub}
@@ -41,7 +41,7 @@ function Tile({ label, value, sub, color }: { label: string; value: string; sub?
 function Panel({ title, children, height = 300, right }: { title: string; children: ReactNode; height?: number; right?: ReactNode }) {
   return (
     <div className="card" style={{ display: 'flex', flexDirection: 'column', minWidth: 0 }}>
-      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem' }}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: '0.5rem', flexWrap: 'wrap' }}>
         <h2 style={{ margin: 0 }}>{title}</h2>
         {right}
       </div>
@@ -53,7 +53,7 @@ function Panel({ title, children, height = 300, right }: { title: string; childr
 function Tiles({ rep }: { rep: DnReport }) {
   const t = rep.totals;
   return (
-    <div className="grid-cards" style={{ gridTemplateColumns: 'repeat(auto-fill, minmax(190px, 1fr))', marginBottom: '1rem' }}>
+    <div className="stat-tiles" style={{ marginBottom: '1rem' }}>
       <Tile
         label="Solar supplied to house"
         value={formatKWh(t.solar_to_home)}
@@ -95,14 +95,15 @@ function RowsTable({ rep, csvUrl }: { rep: DnReport; csvUrl: string }) {
     { h: 'Base W', f: (r) => fmtNum(r.base_load_w, 0) },
   ];
   return (
-    <div className="card" style={{ overflowX: 'auto' }}>
+    <div className="card">
       <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
         <h2 style={{ margin: 0 }}>Table (kWh)</h2>
         <a href={csvUrl} download>
           Download CSV
         </a>
       </div>
-      <table style={{ marginTop: '0.5rem', fontVariantNumeric: 'tabular-nums' }}>
+      <div className="table-scroll" style={{ marginTop: '0.5rem' }}>
+      <table className="sticky-first nowrap" style={{ fontVariantNumeric: 'tabular-nums' }}>
         <thead>
           <tr>
             <th>{rep.period === 'day' ? 'Day' : rep.period === 'week' ? 'Week of' : 'Month'}</th>
@@ -134,6 +135,7 @@ function RowsTable({ rep, csvUrl }: { rep: DnReport; csvUrl: string }) {
           </tr>
         </tbody>
       </table>
+      </div>
     </div>
   );
 }
@@ -154,10 +156,10 @@ function ThresholdEditor({ value, onSaved }: { value: number; onSaved: () => voi
       .catch((err: unknown) => setMsg(errMsg(err)));
   };
   return (
-    <form onSubmit={submit} style={{ display: 'flex', gap: '0.4rem', alignItems: 'flex-end' }}>
+    <form onSubmit={submit} style={{ display: 'flex', flexWrap: 'wrap', gap: '0.4rem', alignItems: 'flex-end' }}>
       <label title="A time bucket counts as day when the average panel (PV) power is above this">
         Day when PV &gt; (W)
-        <input type="number" min={0} step={10} value={v} onChange={(e) => setV(e.target.value)} style={{ width: 90 }} />
+        <input type="number" min={0} step={10} value={v} onChange={(e) => setV(e.target.value)} style={{ width: '6.5rem' }} />
       </label>
       <button type="submit">Apply</button>
       {msg && <span className="muted">{msg}</span>}
@@ -266,7 +268,7 @@ export default function DayNightPage() {
             </p>
           )}
           <Tiles rep={r} />
-          <div style={{ display: 'grid', gridTemplateColumns: 'minmax(0, 2fr) minmax(260px, 1fr)', gap: '1rem', marginBottom: '1rem' }}>
+          <div className="split-2-1" style={{ marginBottom: '1rem' }}>
             <Panel title={`Where the energy came from, per ${r.period}`}>
               <EChart option={bars} />
             </Panel>
@@ -288,7 +290,7 @@ export default function DayNightPage() {
               {prof.error ? <p className="error">{prof.error}</p> : <EChart option={profile} />}
             </Panel>
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(420px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
+          <div className="auto-cols" style={{ marginBottom: '1rem' }}>
             <Panel title="Night consumption trend">
               {daily.error ? <p className="error">{daily.error}</p> : <EChart option={trend} />}
             </Panel>

@@ -1,6 +1,6 @@
 // Electricity costs & savings (unit 15). Self-contained so it can be mounted on the Forecast page
 // (`<CostsPanel mode="forecast" />`) as well as on /costs.
-import { type CSSProperties, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import EChart from '../components/EChart';
 import { useAsync } from '../api/hooks';
 import { axisStyle, escapeHtml, legendBase, tooltipBase } from '../widgets/lib/chart';
@@ -23,23 +23,17 @@ export interface CostsPanelProps {
 
 export function Tile({ label, value, sub, color }: { label: string; value: string; sub?: string; color?: string }) {
   return (
-    <div className="card" style={{ padding: '0.8rem 1rem' }}>
+    <div className="card">
       <div className="muted" style={{ fontSize: '0.85rem', display: 'flex', alignItems: 'center', gap: 6 }}>
         {color && <span style={{ width: 10, height: 10, borderRadius: 3, background: color, display: 'inline-block' }} />}
         {label}
       </div>
-      <div style={{ fontSize: '1.5rem', fontWeight: 600, margin: '0.2rem 0' }}>{value}</div>
+      <div className="stat-value">{value}</div>
       {sub && <div className="muted" style={{ fontSize: '0.8rem' }}>{sub}</div>}
     </div>
   );
 }
 
-const tiles: CSSProperties = {
-  display: 'grid',
-  gridTemplateColumns: 'repeat(auto-fill, minmax(180px, 1fr))',
-  gap: '0.75rem',
-  marginBottom: '1rem',
-};
 
 export function InsightTip({ insight }: { insight: Insight }) {
   const lo = insight.export_rate_min_per_kwh;
@@ -99,7 +93,7 @@ function ForecastBody({ f }: { f: ForecastResponse }) {
   const option = useMemo(() => forecastOption(f), [f]);
   return (
     <>
-      <div style={tiles}>
+      <div className="stat-tiles" style={{ marginBottom: '1rem' }}>
         <Tile
           label="Today's projected bill"
           value={money(p?.net_cost ?? null)}
@@ -282,7 +276,7 @@ function HistoryBody({ r }: { r: CostsResponse }) {
   const hasData = r.rows.some((x) => x.days > 0);
   return (
     <>
-      <div style={tiles}>
+      <div className="stat-tiles" style={{ marginBottom: '1rem' }}>
         <Tile label="Total saved" value={money(t.savings)} sub={`vs ${money(t.without_solar_cost)} without solar`} color="var(--battery)" />
         <Tile label="Net cost" value={money(t.net_cost)} sub={`${t.days} day${t.days === 1 ? '' : 's'} with data`} color="var(--grid)" />
         <Tile label="Export credit" value={money(t.export_credit)} sub={`${t.export_kwh.toFixed(1)} kWh exported`} color="var(--solar)" />
@@ -295,7 +289,7 @@ function HistoryBody({ r }: { r: CostsResponse }) {
             <h2>Costs per {r.period}</h2>
             <EChart option={bars} style={{ height: 320 }} />
           </div>
-          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(320px, 1fr))', gap: '1rem', marginBottom: '1rem' }}>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(320px, 100%), 1fr))', gap: '1rem', marginBottom: '1rem' }}>
             <div className="card">
               <h2>Where the savings come from</h2>
               <EChart option={donut} style={{ height: 260 }} />
@@ -308,8 +302,8 @@ function HistoryBody({ r }: { r: CostsResponse }) {
           <InsightTip insight={r.insight} />
         </>
       )}
-      <div className="card" style={{ overflowX: 'auto', marginBottom: '1rem' }}>
-        <table>
+      <div className="card table-scroll" style={{ marginBottom: '1rem' }}>
+        <table className="sticky-first nowrap">
           <thead>
             <tr>
               <th>{r.period[0].toUpperCase() + r.period.slice(1)}</th>

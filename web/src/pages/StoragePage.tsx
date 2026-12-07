@@ -114,8 +114,8 @@ function CapForm({ info, onSaved }: { info: StorageInfo; onSaved: () => void }) 
 
 function TierTable({ info }: { info: StorageInfo }) {
   return (
-    <div style={{ overflowX: 'auto' }}>
-      <table>
+    <div className="table-scroll">
+      <table className="sticky-first">
         <thead>
           <tr>
             <th>Tier</th>

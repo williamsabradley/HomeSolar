@@ -206,7 +206,9 @@ function KwhTile({ title, value, sub, color }: { title: string; value: number | 
       <div className="muted" style={{ fontSize: '0.85rem' }}>
         {title}
       </div>
-      <div style={{ fontSize: '1.6rem', fontWeight: 700, color, fontVariantNumeric: 'tabular-nums' }}>{fmtKwh(value)}</div>
+      <div className="stat-value" style={{ color }}>
+        {fmtKwh(value)}
+      </div>
       {sub && (
         <div className="muted" style={{ fontSize: '0.8rem' }}>
           {sub}
@@ -452,7 +454,7 @@ export default function ForecastPage() {
       </div>
 
       {energyTag && (
-        <div className="grid-cards" style={{ marginBottom: '1rem' }}>
+        <div className="stat-tiles" style={{ marginBottom: '1rem' }}>
           <KwhTile title="Predicted today" value={todayP?.predicted_kwh} color="var(--solar)" sub={methodLabel(method)} />
           <KwhTile title="Actual so far" value={todayP?.actual_kwh_so_far} color="var(--battery)" />
           <KwhTile title="Remaining (predicted)" value={todayP?.remaining_predicted_kwh} />

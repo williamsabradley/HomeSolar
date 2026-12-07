@@ -28,6 +28,13 @@ const CSS = `
 .vt-examples { padding-left: 1.1rem; margin: 0; display: flex; flex-direction: column; gap: 0.3rem; }
 .vt-table code { font-size: 0.85rem; }
 .vt-table td.expr { max-width: 420px; overflow-wrap: anywhere; }
+@media (max-width: 640px) {
+  .vt-table td.expr { max-width: none; }
+  .vt-table td.vt-row-actions { display: flex; gap: 1.5rem; padding-top: 0.5rem; font-size: 0; }
+  .vt-table td.vt-row-actions button.link { font-size: 0.95rem; }
+  .vt-table td.vt-row-actions button.link { min-height: 40px; }
+  .vt-progress { width: 100%; }
+}
 .vt-off { opacity: 0.55; }
 .vt-backfill { display: flex; flex-wrap: wrap; gap: 0.6rem; align-items: end; }
 .vt-progress { width: 220px; height: 8px; background: var(--panel-2); border-radius: 4px; overflow: hidden; }
@@ -200,7 +207,7 @@ export default function VirtualTagsPage() {
       {backfill && <BackfillPanel key={backfill.id} tag={backfill} onClose={() => setBackfill(undefined)} />}
 
       <div className="card">
-        <table className="vt-table">
+        <table className="vt-table stack-table">
           <thead>
             <tr>
               <th>Key</th>
@@ -214,23 +221,23 @@ export default function VirtualTagsPage() {
           <tbody>
             {rows.map((v) => (
               <tr key={v.id} className={v.enabled ? undefined : 'vt-off'}>
-                <td>
+                <td className="stack-head">
                   <code>{v.key}</code>
                 </td>
                 <td>
                   {v.name}
                   {v.description && <div className="muted">{v.description}</div>}
                 </td>
-                <td className="expr">
+                <td className="expr stack-full" data-label="Expression">
                   <code>{v.expression}</code>
                 </td>
-                <td title={v.latest_ts ? new Date(v.latest_ts).toLocaleString() : 'no value yet'}>
-                  {fmtValue(v.latest_value, v.unit)}
+                <td data-label="Latest" title={v.latest_ts ? new Date(v.latest_ts).toLocaleString() : 'no value yet'}>
+                  <span>{fmtValue(v.latest_value, v.unit)}</span>
                 </td>
-                <td>
+                <td data-label="Enabled">
                   <input type="checkbox" checked={v.enabled} onChange={() => toggle(v)} aria-label={`Enable ${v.key}`} />
                 </td>
-                <td style={{ whiteSpace: 'nowrap' }}>
+                <td className="vt-row-actions" style={{ whiteSpace: 'nowrap' }}>
                   <button
                     className="link"
                     onClick={() => {

@@ -1,5 +1,5 @@
 // Energy reports (unit 5): per-day/week/month/year kWh from the inverter's energy counters.
-import { useMemo, useRef, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import { Link } from 'react-router-dom';
 import EChart from '../components/EChart';
 import '../widgets/widgets.css';
@@ -43,7 +43,7 @@ const BARS: { field: EnergyField; label: string; color: () => string }[] = [
 
 function Tile({ title, row }: { title: string; row?: EnergyRow }) {
   const line = (label: string, value: string, color?: string) => (
-    <div style={{ display: 'flex', justifyContent: 'space-between', gap: '0.5rem' }}>
+    <div className="energy-tile-line">
       <span className="muted">
         {color && <span className="hs-swatch" style={{ background: color }} />}
         {label}
@@ -52,9 +52,9 @@ function Tile({ title, row }: { title: string; row?: EnergyRow }) {
     </div>
   );
   return (
-    <div className="card" style={{ display: 'flex', flexDirection: 'column', gap: '0.3rem' }}>
+    <div className="card energy-tile">
       <div style={{ fontWeight: 600, marginBottom: '0.2rem' }}>{title}</div>
-      <div style={{ fontSize: '1.6rem', fontWeight: 700 }}>{fmtKwh(row?.generation)}</div>
+      <div className="energy-tile-value">{fmtKwh(row?.generation)}</div>
       <div className="muted" style={{ fontSize: '0.8rem', marginTop: '-0.3rem' }}>
         generated
       </div>
@@ -68,7 +68,7 @@ function Tile({ title, row }: { title: string; row?: EnergyRow }) {
 
 function SummaryTiles({ summary }: { summary?: EnergySummary }) {
   return (
-    <div className="grid-cards" style={{ marginBottom: '1rem' }}>
+    <div className="grid-cards energy-tiles" style={{ marginBottom: '1rem' }}>
       <Tile title="Today" row={summary?.today} />
       <Tile title="This week" row={summary?.week} />
       <Tile title="This month" row={summary?.month} />
@@ -231,7 +231,7 @@ function ReportTable({ rep }: { rep: EnergyReport }) {
     : COLS;
   return (
     <div className="hs-table" style={{ maxHeight: 480 }}>
-      <table>
+      <table className="sticky-first nowrap">
         <thead>
           <tr>
             <th>Period</th>
@@ -311,6 +311,9 @@ export default function ReportsPage() {
   const pct = useMemo(() => (rep ? pctOption(rep, prevRep) : undefined), [rep, prevRep]);
   const cal = useMemo(() => (calendar.data ? calendarOption(calendar.data, calField) : undefined), [calendar.data, calField]);
 
+  const scrollToEnd = useCallback((el: HTMLDivElement | null) => {
+    if (el) el.scrollLeft = el.scrollWidth;
+  }, []);
   const choosePeriod = (p: Period) => {
     setPeriod(p);
     setRange(defaultRange(p, today));
@@ -328,7 +331,7 @@ export default function ReportsPage() {
       <SummaryTiles summary={summary.data} />
 
       <div className="toolbar">
-        <div role="group" aria-label="Period" style={{ display: 'flex', gap: 2 }}>
+        <div role="group" aria-label="Period" className="seg">
           {PERIODS.map((p) => (
             <button key={p.id} className={p.id === period ? 'primary' : undefined} onClick={() => choosePeriod(p.id)}>
               {p.label}
@@ -398,9 +401,9 @@ export default function ReportsPage() {
       )}
 
       <div className="card" style={{ marginBottom: '1rem' }}>
-        <div style={{ display: 'flex', alignItems: 'center', gap: '0.75rem' }}>
-          <h2 style={{ margin: 0, flex: 1 }}>Daily {calField} (last 12 months)</h2>
-          <div role="group" aria-label="Calendar value" style={{ display: 'flex', gap: 2 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: '0.5rem 0.75rem', flexWrap: 'wrap' }}>
+          <h2 style={{ margin: 0, flex: 1, minWidth: '12rem' }}>Daily {calField} (last 12 months)</h2>
+          <div role="group" aria-label="Calendar value" className="seg">
             {(['consumption', 'generation'] as const).map((f) => (
               <button key={f} className={f === calField ? 'primary' : undefined} onClick={() => setCalField(f)}>
                 {f === 'consumption' ? 'Consumption' : 'Generation'}
@@ -409,7 +412,15 @@ export default function ReportsPage() {
           </div>
         </div>
         {calendar.error && <p className="error">{calendar.error}</p>}
-        {cal && <EChart option={cal} style={{ height: 180 }} />}
+        {cal && (
+          // A year of day cells is too narrow on phones: the calendar keeps a minimum width and scrolls,
+          // starting at the most recent months.
+          <div className="table-scroll" ref={scrollToEnd}>
+            <div style={{ minWidth: 640 }}>
+              <EChart option={cal} style={{ height: 180 }} />
+            </div>
+          </div>
+        )}
       </div>
 
       {rep && (

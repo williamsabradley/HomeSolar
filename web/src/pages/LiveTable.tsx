@@ -87,6 +87,7 @@ export default function LiveTable({ values, meta }: { values: LatestMap; meta?: 
                   <td>
                     {r.name}
                     {virtual && <span className="live-chip">virtual</span>}
+                    <div className="live-key-sub muted mono">{r.key}</div>
                   </td>
                   <td className="muted mono">{r.key}</td>
                   <td className="muted">{r.grp}</td>

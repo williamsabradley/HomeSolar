@@ -7,7 +7,7 @@ interface Pt {
   y: number;
 }
 
-const R = 44;
+const R = 48;
 const POS: Record<'pv' | 'inv' | 'home' | 'grid' | 'bat', Pt> = {
   pv: { x: 300, y: 62 },
   inv: { x: 300, y: 200 },
@@ -73,17 +73,17 @@ function Node({
   return (
     <g>
       <circle cx={at.x} cy={at.y} r={R} fill="var(--panel-2)" stroke={color} strokeWidth={3} />
-      <text x={at.x} y={at.y - 12} textAnchor="middle" fontSize="18" aria-hidden>
+      <text x={at.x} y={at.y - 14} textAnchor="middle" fontSize="19" aria-hidden>
         {icon}
       </text>
-      <text x={at.x} y={at.y + 10} textAnchor="middle" fontSize="15" fontWeight={700} fill="var(--text)">
+      <text x={at.x} y={at.y + 10} textAnchor="middle" fontSize="18" fontWeight={700} fill="var(--text)">
         {value}
       </text>
-      <text x={at.x} y={at.y + 27} textAnchor="middle" fontSize="11" fill="var(--muted)">
+      <text x={at.x} y={at.y + 29} textAnchor="middle" fontSize="12.5" fill="var(--muted)">
         {label}
       </text>
       {sub?.map((s, i) => (
-        <text key={i} x={at.x} y={at.y + R + 16 + i * 14} textAnchor="middle" fontSize="11.5" fill="var(--muted)">
+        <text key={i} x={at.x} y={at.y + R + 17 + i * 15} textAnchor="middle" fontSize="13" fill="var(--muted)">
           {s}
         </text>
       ))}
@@ -112,7 +112,8 @@ export default function LiveFlow({ values, battery }: { values: LatestMap; batte
   const invSub = temp !== undefined ? [`${formatValue(temp, '°C', 1)}`] : undefined;
 
   return (
-    <svg className="live-flow" viewBox={battery ? '0 0 600 420' : '0 0 600 290'} role="img" aria-label="Power flow">
+    // Cropped close to the nodes so the diagram stays legible when scaled down to a phone's width.
+    <svg className="live-flow" viewBox={battery ? '28 8 544 412' : '28 8 544 282'} role="img" aria-label="Power flow">
       <Link a={POS.pv} b={POS.inv} w={pv} color="var(--solar)" />
       <Link a={POS.inv} b={POS.home} w={load} color="var(--load)" />
       {/* grid > 0 = import: grid → inverter/home bus. */}
@@ -122,7 +123,7 @@ export default function LiveFlow({ values, battery }: { values: LatestMap; batte
       <Node at={POS.pv} color="var(--solar)" icon="☀" label="Solar" value={W(pv)} />
       {/* PV string split sits to the right of the PV node. */}
       {pvSub.map((s) => (
-        <text key={s} x={POS.pv.x + R + 12} y={POS.pv.y + 4} fontSize="12" fill="var(--muted)">
+        <text key={s} x={POS.pv.x + R + 10} y={POS.pv.y + 4} fontSize="13" fill="var(--muted)">
           {s}
         </text>
       ))}

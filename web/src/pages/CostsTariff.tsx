@@ -102,7 +102,7 @@ export default function TariffCard({ onSaved }: { onSaved?: () => void }) {
           Export cap (kWh/day)
           <input
             type="number"
-            style={{ width: 110 }}
+            style={{ width: '8rem' }}
             placeholder="no cap"
             value={t.export_daily_cap_kwh ?? ''}
             onChange={(e) => setT({ ...t, export_daily_cap_kwh: e.target.value === '' ? null : Number(e.target.value) })}
@@ -119,8 +119,8 @@ export default function TariffCard({ onSaved }: { onSaved?: () => void }) {
       </div>
 
       <h3 style={{ fontSize: '1rem', margin: '0 0 0.4rem' }}>Import periods (first match wins)</h3>
-      <div style={{ overflowX: 'auto' }}>
-        <table>
+      <div className="table-scroll">
+        <table className="stack-table tariff-table">
           <thead>
             <tr>
               <th>Name</th>
@@ -134,19 +134,20 @@ export default function TariffCard({ onSaved }: { onSaved?: () => void }) {
           <tbody>
             {t.import_periods.map((p, i) => (
               <tr key={i}>
-                <td>
-                  <input value={p.name} onChange={(e) => setImp(i, { name: e.target.value })} />
+                <td data-label="Name">
+                  <input value={p.name} aria-label="Period name" onChange={(e) => setImp(i, { name: e.target.value })} />
                 </td>
-                <td>
+                <td data-label="c/kWh">
                   <NumIn value={p.c_per_kwh} onChange={(v) => setImp(i, { c_per_kwh: v })} />
                 </td>
-                <td>
-                  <input value={p.start} style={{ width: 70 }} onChange={(e) => setImp(i, { start: e.target.value })} />
+                <td data-label="Start">
+                  <input value={p.start} className="tariff-time" aria-label="Start time" onChange={(e) => setImp(i, { start: e.target.value })} />
                 </td>
-                <td>
-                  <input value={p.end} style={{ width: 70 }} onChange={(e) => setImp(i, { end: e.target.value })} />
+                <td data-label="End">
+                  <input value={p.end} className="tariff-time" aria-label="End time" onChange={(e) => setImp(i, { end: e.target.value })} />
                 </td>
-                <td style={{ whiteSpace: 'nowrap' }}>
+                <td data-label="Days" style={{ whiteSpace: 'nowrap' }}>
+                  <span className="tariff-days">
                   {DAY_NAMES.map((d, di) => (
                     <label key={d} style={{ display: 'inline-flex', flexDirection: 'row', alignItems: 'center', gap: 2, marginRight: 6 }}>
                       <input
@@ -159,8 +160,9 @@ export default function TariffCard({ onSaved }: { onSaved?: () => void }) {
                       {d}
                     </label>
                   ))}
+                  </span>
                 </td>
-                <td style={{ whiteSpace: 'nowrap' }}>
+                <td className="tariff-actions" style={{ whiteSpace: 'nowrap' }}>
                   <button title="Move up" onClick={() => setT({ ...t, import_periods: move(t.import_periods, i, -1) })}>
                     ↑
                   </button>{' '}
@@ -189,7 +191,8 @@ export default function TariffCard({ onSaved }: { onSaved?: () => void }) {
       )}
 
       <h3 style={{ fontSize: '1rem', margin: '1rem 0 0.4rem' }}>Export (buyback) periods, every day</h3>
-      <table>
+      <div className="table-scroll">
+      <table className="stack-table tariff-table">
         <thead>
           <tr>
             <th>Name</th>
@@ -202,19 +205,19 @@ export default function TariffCard({ onSaved }: { onSaved?: () => void }) {
         <tbody>
           {t.export_periods.map((p, i) => (
             <tr key={i}>
-              <td>
-                <input value={p.name} onChange={(e) => setExp(i, { name: e.target.value })} />
+              <td data-label="Name">
+                <input value={p.name} aria-label="Period name" onChange={(e) => setExp(i, { name: e.target.value })} />
               </td>
-              <td>
+              <td data-label="c/kWh">
                 <NumIn value={p.c_per_kwh} onChange={(v) => setExp(i, { c_per_kwh: v })} />
               </td>
-              <td>
-                <input value={p.start} style={{ width: 70 }} onChange={(e) => setExp(i, { start: e.target.value })} />
+              <td data-label="Start">
+                <input value={p.start} className="tariff-time" aria-label="Start time" onChange={(e) => setExp(i, { start: e.target.value })} />
               </td>
-              <td>
-                <input value={p.end} style={{ width: 70 }} onChange={(e) => setExp(i, { end: e.target.value })} />
+              <td data-label="End">
+                <input value={p.end} className="tariff-time" aria-label="End time" onChange={(e) => setExp(i, { end: e.target.value })} />
               </td>
-              <td>
+              <td className="tariff-actions">
                 <button className="danger" onClick={() => setT({ ...t, export_periods: t.export_periods.filter((_, j) => j !== i) })}>
                   Remove
                 </button>
@@ -223,6 +226,7 @@ export default function TariffCard({ onSaved }: { onSaved?: () => void }) {
           ))}
         </tbody>
       </table>
+      </div>
       <button
         style={{ margin: '0.5rem 0' }}
         onClick={() => setT({ ...t, export_periods: [...t.export_periods, { name: 'New period', c_per_kwh: 0, start: '00:00', end: '00:00' }] })}

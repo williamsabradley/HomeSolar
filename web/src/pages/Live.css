@@ -42,6 +42,7 @@
 .live-table td.num, .live-table th.num { text-align: right; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .live-table td.stale { color: var(--warn); }
 .live-table .mono { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size: 0.85em; }
+.live-key-sub { display: none; }
 
 @media (max-width: 1000px) {
   .live-top { grid-template-columns: 1fr; }
@@ -51,4 +52,9 @@
   .live-tile-value { font-size: 1.2rem; }
   .live-chart { height: 280px; }
   .live-table th:nth-child(3), .live-table td:nth-child(3) { display: none; }
+  /* Phones: the key moves under the name, so the table fits without sideways scrolling. */
+  .live-table th:nth-child(2), .live-table td:nth-child(2) { display: none; }
+  .live-key-sub { display: block; font-size: 0.75rem; }
+  .live-table-head input { max-width: none; }
+  .live-flow { max-height: none; }
 }
