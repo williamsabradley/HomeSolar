@@ -1,6 +1,7 @@
 //! Shared code for the HomeSolar collector and server.
 pub mod config;
 pub mod db;
+pub mod expr;
 pub mod registers;
 pub mod settings;
 
