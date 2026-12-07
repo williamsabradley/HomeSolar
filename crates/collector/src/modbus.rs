@@ -123,6 +123,12 @@ pub fn plan_blocks_for(tags: &[Tag], subset: impl IntoIterator<Item = usize>) ->
     blocks
 }
 
+/// `raw * scale`, rounded to 9 decimals to drop binary floating-point noise
+/// (e.g. 319 * 0.1 = 31.900000000000002 -> 31.9).
+pub fn scaled(raw: f64, scale: f64) -> f64 {
+    ((raw * scale) * 1e9).round() / 1e9
+}
+
 /// Decode the tags of one block from its register words, appending valid scaled values.
 /// Returns the number of tags dropped as invalid (sentinel / short read).
 pub fn decode_block(b: &Block, words: &[u16], tags: &[Tag], out: &mut Vec<(i32, f64)>) -> usize {
@@ -135,7 +141,7 @@ pub fn decode_block(b: &Block, words: &[u16], tags: &[Tag], out: &mut Vec<(i32, 
             .get(off..off + n)
             .and_then(|w| sanity::decode(t.dtype(), w))
         {
-            Some(raw) => out.push((t.id, raw * t.scale)),
+            Some(raw) => out.push((t.id, scaled(raw, t.scale))),
             None => {
                 tracing::debug!(tag = %t.key, "discarding invalid raw value");
                 invalid += 1;
@@ -475,6 +481,7 @@ pub(crate) mod tests {
             tag(5, 4, 106, "u16"),
         ];
         tags[3].scale = 0.1;
+        assert_eq!(scaled(319.0, 0.1), 31.9);
         let b = plan_blocks(&tags);
         assert_eq!(b.len(), 1);
         // u16 1234 | i32 -100000 | i16 -5 | u32 70000 (x0.1) | u16 sentinel 0xFFFF
