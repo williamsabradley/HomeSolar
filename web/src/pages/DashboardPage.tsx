@@ -17,11 +17,13 @@ import {
   duplicateWidget,
   errText,
   gridLayout,
+  moveWidget,
   notifyDashboardsChanged,
   rangeFromOptions,
   rangeFromQuery,
   rangeLabel,
   rangeToOption,
+  readingOrder,
   sameDashboard,
   sameRange,
   stackedLayout,
@@ -241,6 +243,8 @@ function DashboardEditor({ dash, onSaved }: { dash: Dashboard; onSaved: (d: Dash
 
   const layouts = useMemo(() => ({ lg: gridLayout(cur.widgets), xs: stackedLayout(cur.widgets) }), [cur.widgets]);
   const canDrag = editing && !mobile;
+  // Phones can't drag the grid: widgets get up/down buttons that move them in reading order instead.
+  const order = useMemo(() => readingOrder(cur.widgets).map((it) => it.i), [cur.widgets]);
 
   return (
     <div className={`page hs-dash${editing ? ' editing' : ''}${kiosk ? ' kiosk' : ''}`}>
@@ -298,7 +302,9 @@ function DashboardEditor({ dash, onSaved }: { dash: Dashboard; onSaved: (d: Dash
         </div>
       )}
       {editing && !mobile && cur.widgets.length > 0 && <div className="muted small hs-dash-hint">Drag widgets by their title bar; resize from the bottom-right corner.</div>}
-      {editing && mobile && <div className="muted small hs-dash-hint">Layout editing needs a wider screen; you can still add, edit and remove widgets.</div>}
+      {editing && mobile && cur.widgets.length > 0 && (
+        <div className="muted small hs-dash-hint">Use ↑ ↓ to reorder widgets; resize them on a wider screen.</div>
+      )}
 
       {cur.widgets.length === 0 ? (
         <div className="card hs-empty">
@@ -340,6 +346,14 @@ function DashboardEditor({ dash, onSaved }: { dash: Dashboard; onSaved: (d: Dash
                 onEdit={() => setDialog({ edit: def })}
                 onDuplicate={() => setWidgets((ws) => [...ws, duplicateWidget(ws, def)])}
                 onRemove={() => removeWidget(def)}
+                onMove={
+                  editing && mobile
+                    ? {
+                        up: order[0] !== def.id ? () => setWidgets((ws) => moveWidget(ws, def.id, -1)) : undefined,
+                        down: order[order.length - 1] !== def.id ? () => setWidgets((ws) => moveWidget(ws, def.id, 1)) : undefined,
+                      }
+                    : undefined
+                }
               />
             </div>
           ))}
@@ -361,11 +375,32 @@ function DashboardEditor({ dash, onSaved }: { dash: Dashboard; onSaved: (d: Dash
   );
 }
 
-function WidgetCell({ def, range, editing, onEdit, onDuplicate, onRemove }: { def: WidgetDef; range: TimeRange; editing: boolean; onEdit: () => void; onDuplicate: () => void; onRemove: () => void }) {
+interface WidgetCellProps {
+  def: WidgetDef;
+  range: TimeRange;
+  editing: boolean;
+  onEdit: () => void;
+  onDuplicate: () => void;
+  onRemove: () => void;
+  /** Phones: move up/down in reading order (undefined handler = at that end). */
+  onMove?: { up?: () => void; down?: () => void };
+}
+
+function WidgetCell({ def, range, editing, onEdit, onDuplicate, onRemove, onMove }: WidgetCellProps) {
   const wt = getWidget(def.type);
   const C = wt?.component;
   const actions = editing ? (
     <>
+      {onMove && (
+        <>
+          <button onClick={onMove.up} disabled={!onMove.up} title="Move up" aria-label="Move up">
+            ↑
+          </button>
+          <button onClick={onMove.down} disabled={!onMove.down} title="Move down" aria-label="Move down">
+            ↓
+          </button>
+        </>
+      )}
       <button onClick={onEdit} title="Edit widget">
         Edit
       </button>

@@ -29,10 +29,11 @@ body.hs-kiosk .content { padding: 0.75rem; }
 .hs-dash.kiosk { max-width: none; }
 
 /* list */
-.hs-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; }
+.hs-tabs { display: flex; gap: 0.25rem; border-bottom: 1px solid var(--border); margin-bottom: 1rem; overflow-x: auto; scrollbar-width: none; }
+.hs-tabs button { flex: 0 0 auto; white-space: nowrap; }
 .hs-tabs button { background: none; border: none; border-bottom: 2px solid transparent; border-radius: 0; padding: 0.5rem 0.9rem; color: var(--muted); }
 .hs-tabs button.active { color: var(--accent); border-bottom-color: var(--accent); }
-.hs-dash-cards { grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); }
+.hs-dash-cards { grid-template-columns: repeat(auto-fill, minmax(min(300px, 100%), 1fr)); }
 .hs-dash-card { display: flex; flex-direction: column; gap: 0.5rem; }
 .hs-dash-card.dragging { opacity: 0.5; }
 .hs-dash-card-head { display: flex; align-items: center; gap: 0.5rem; }
@@ -52,7 +53,7 @@ body.hs-kiosk .content { padding: 0.75rem; }
 .hs-modal-foot { display: flex; justify-content: flex-end; gap: 0.5rem; padding: 0.75rem 1rem; border-top: 1px solid var(--border); }
 
 /* widget dialog */
-.hs-type-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.6rem; }
+.hs-type-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(220px, 100%), 1fr)); gap: 0.6rem; }
 .hs-type-card { display: flex; flex-direction: column; align-items: flex-start; gap: 0.35rem; text-align: left; padding: 0.75rem; min-height: 7rem; }
 .hs-type-card strong { color: var(--accent); }
 .hs-dlg-cols { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1fr); gap: 1rem; }
@@ -79,4 +80,28 @@ body.hs-kiosk .content { padding: 0.75rem; }
   .hs-dlg-preview-box { position: static; height: 240px; }
   .hs-tagrow { grid-template-columns: auto minmax(0, 1fr) auto; }
   .hs-tagrow code { display: none; }
+}
+
+/* Phones: toolbars take the full width, dialogs are full-screen sheets with a scrolling body. */
+@media (max-width: 700px) {
+  .hs-dash-head { gap: 0.5rem; }
+  .hs-dash-head h1 { min-width: 0; flex-basis: 100%; }
+  .hs-title-input { min-width: 0; flex-basis: 100%; }
+  .hs-dash-tools { width: 100%; }
+  .hs-dash-tools .hs-range { flex: 1 1 auto; min-width: 0; }
+  .hs-dash-tools .hs-range > select { flex: 1 1 auto; min-width: 0; }
+  .hs-range-custom { width: 100%; }
+  .hs-range-custom input { flex: 1 1 10rem; min-width: 0; }
+  .hs-dash.editing .hs-frame-head { cursor: default; }
+  .hs-dash.editing .hs-frame-actions button { min-height: 36px; min-width: 36px; padding: 0.15rem 0.45rem; font-size: 0.9rem; }
+  .hs-dash-card-actions button { padding: 0.35rem 0.7rem; }
+  .hs-modal-back { padding: 0; place-items: stretch; }
+  .hs-modal, .hs-modal.wide { width: 100%; max-height: none; height: 100%; height: 100dvh; border: none; border-radius: 0; }
+  .hs-modal-head { padding: calc(0.6rem + env(safe-area-inset-top)) calc(1rem + env(safe-area-inset-right)) 0.6rem calc(1rem + env(safe-area-inset-left)); }
+  .hs-modal-head button.link { font-size: 1.3rem; min-width: 44px; min-height: 44px; }
+  .hs-modal-body { padding: 0.85rem calc(0.85rem + env(safe-area-inset-right)) 0.85rem calc(0.85rem + env(safe-area-inset-left)); overscroll-behavior: contain; }
+  .hs-modal-foot { padding: 0.6rem calc(1rem + env(safe-area-inset-right)) calc(0.6rem + env(safe-area-inset-bottom)) calc(1rem + env(safe-area-inset-left)); flex-wrap: wrap; }
+  .hs-modal-foot button { flex: 1 1 auto; }
+  .hs-dlg-row > label { min-width: 0; flex: 1 1 100%; }
+  .hs-type-card { min-height: 0; }
 }

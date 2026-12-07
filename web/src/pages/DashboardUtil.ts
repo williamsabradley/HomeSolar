@@ -161,15 +161,78 @@ export function gridLayout(widgets: WidgetDef[], cols = 12): GridItem[] {
   });
 }
 
-/** Mobile layout: one column, widgets stacked in reading order (top-to-bottom, left-to-right). */
+/** Tallest a widget gets on phones (grid rows): tall desktop charts would otherwise fill several screens. */
+export const MOBILE_MAX_H = 6;
+
+/** Widgets in reading order (top-to-bottom, left-to-right) of the desktop grid. */
+export function readingOrder(widgets: WidgetDef[]): GridItem[] {
+  return [...gridLayout(widgets)].sort((a, b) => a.y - b.y || a.x - b.x);
+}
+
+/** Mobile layout: one column, widgets stacked in reading order, heights capped at MOBILE_MAX_H rows. */
 export function stackedLayout(widgets: WidgetDef[]): GridItem[] {
-  const sorted = [...gridLayout(widgets)].sort((a, b) => a.y - b.y || a.x - b.x);
   let y = 0;
-  return sorted.map((it) => {
-    const out = { i: it.i, x: 0, y, w: 1, h: it.h };
-    y += it.h;
+  return readingOrder(widgets).map((it) => {
+    const h = Math.min(it.h, MOBILE_MAX_H);
+    const out = { i: it.i, x: 0, y, w: 1, h };
+    y += h;
     return out;
   });
+}
+
+const overlaps = (a: GridItem, b: GridItem) => a.x < b.x + b.w && b.x < a.x + a.w && a.y < b.y + b.h && b.y < a.y + a.h;
+
+/** Places items in the given order, pushing each one down until it overlaps nothing placed before it. */
+function settle(items: GridItem[]): GridItem[] {
+  const done: GridItem[] = [];
+  for (const it of items) {
+    for (let hit = done.find((d) => overlaps(d, it)); hit; hit = done.find((d) => overlaps(d, it))) it.y = hit.y + hit.h;
+    done.push(it);
+  }
+  return done;
+}
+
+/** Packs items left to right in the given order, wrapping into new rows (reading order is kept exactly). */
+function flow(items: GridItem[], cols: number): GridItem[] {
+  let x = 0;
+  let y = 0;
+  let rowH = 0;
+  return items.map((it) => {
+    if (x + it.w > cols) {
+      y += rowH;
+      x = 0;
+      rowH = 0;
+    }
+    const out = { ...it, x, y };
+    x += it.w;
+    rowH = Math.max(rowH, it.h);
+    return out;
+  });
+}
+
+/**
+ * Moves a widget one step up (-1) or down (+1) in reading order, for phones where the grid can't be
+ * dragged. The widget swaps grid slots with its neighbour (overlaps from different sizes push later
+ * widgets down); if that doesn't give exactly the new order, the grid is re-packed row by row in the
+ * new order. Returns `widgets` unchanged at either end.
+ */
+export function moveWidget(widgets: WidgetDef[], id: string, dir: -1 | 1, cols = 12): WidgetDef[] {
+  const order = readingOrder(widgets);
+  const i = order.findIndex((it) => it.i === id);
+  const j = i + dir;
+  if (i < 0 || j < 0 || j >= order.length) return widgets;
+  const want = [...order];
+  [want[i], want[j]] = [want[j], want[i]];
+  const a = order[i];
+  const b = order[j];
+  const swapped = want.map((it) => {
+    const slot = it.i === a.i ? b : it.i === b.i ? a : it;
+    return { ...it, x: Math.min(slot.x, cols - it.w), y: slot.y };
+  });
+  const ids = (l: GridItem[]) => l.map((it) => it.i).join('\n');
+  let layout = settle(swapped);
+  if (ids([...layout].sort((p, q) => p.y - q.y || p.x - q.x)) !== ids(want)) layout = flow(want, cols);
+  return applyLayout(widgets, layout);
 }
 
 /** Copy grid positions from a react-grid-layout layout back into the widget defs. */

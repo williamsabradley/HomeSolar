@@ -4,6 +4,8 @@ import {
   bottomY,
   duplicateWidget,
   gridLayout,
+  moveWidget,
+  readingOrder,
   newWidgetId,
   presetOf,
   rangeFromOptions,
@@ -55,6 +57,40 @@ describe('layout', () => {
       { i: 'a', x: 0, y: 4, w: 1, h: 4 },
       { i: 'c', x: 0, y: 8, w: 1, h: 2 },
     ]);
+  });
+
+  it('caps tall widgets on mobile', () => {
+    expect(stackedLayout([w('t', 0, 0, 12, 10), w('u', 0, 10, 12, 3)])).toEqual([
+      { i: 't', x: 0, y: 0, w: 1, h: 6 },
+      { i: 'u', x: 0, y: 6, w: 1, h: 3 },
+    ]);
+  });
+
+  it('moves widgets up and down in reading order', () => {
+    const order = (l: WidgetDef[]) => readingOrder(l).map((it) => it.i);
+    // b a / c  →  a b / c: same-size neighbours just swap slots.
+    const up = moveWidget(ws, 'a', -1);
+    expect(order(up)).toEqual(['a', 'b', 'c']);
+    expect(up.find((x) => x.id === 'a')).toMatchObject({ x: 0, y: 0 });
+    expect(up.find((x) => x.id === 'b')).toMatchObject({ x: 6, y: 0 });
+    expect(up.find((x) => x.id === 'c')).toBe(ws[2]);
+    // a (half) below → c (full) above it.
+    expect(order(moveWidget(ws, 'c', -1))).toEqual(['b', 'c', 'a']);
+    expect(order(moveWidget(ws, 'b', 1))).toEqual(['a', 'b', 'c']);
+    // Ends are no-ops.
+    expect(moveWidget(ws, 'b', -1)).toBe(ws);
+    expect(moveWidget(ws, 'c', 1)).toBe(ws);
+    expect(moveWidget(ws, 'zz', 1)).toBe(ws);
+  });
+
+  it('keeps the new order when sizes differ', () => {
+    // c(half) b(half) / a(full): moving a up one place must give c a b.
+    const l = [w('c', 0, 0), w('b', 6, 0), w('a', 0, 4, 12, 3)];
+    const out = moveWidget(l, 'a', -1);
+    expect(readingOrder(out).map((it) => it.i)).toEqual(['c', 'a', 'b']);
+    // No overlaps in the stored desktop layout.
+    const g = gridLayout(out);
+    for (const p of g) for (const q of g) if (p !== q) expect(p.x < q.x + q.w && q.x < p.x + p.w && p.y < q.y + q.h && q.y < p.y + p.h).toBe(false);
   });
 
   it('clamps stored positions to the grid', () => {
