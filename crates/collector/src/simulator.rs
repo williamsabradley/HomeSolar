@@ -277,6 +277,15 @@ impl Simulator {
                 "charge_total" => e("charge", true),
                 "load_today" => e("load", false),
                 "load_total" => e("load", true),
+                // PV3-PV8 inputs exist in the register map but are not wired on the owner's inverter.
+                k if k.starts_with("pv")
+                    && k.as_bytes()
+                        .get(2)
+                        .is_some_and(|c| (b'3'..=b'8').contains(c))
+                    && k.as_bytes().get(3) == Some(&b'_') =>
+                {
+                    0.0
+                }
                 _ => return None,
             })
         };

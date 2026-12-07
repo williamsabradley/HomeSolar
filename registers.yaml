@@ -1,4 +1,4 @@
-# Growatt SPH (hybrid) Modbus register catalog.
+# Growatt MOD TL3-XH (three-phase hybrid, TL-XH protocol) Modbus register catalog.
 # fc: 4 = input registers (function 04), 3 = holding (function 03)
 # dtype: u16 | i16 | u32 | i32  (32-bit = high word first)
 # kind:  gauge (instantaneous) | counter (monotonic lifetime total) | daily (resets at midnight) | state (enum code)
@@ -33,6 +33,39 @@ registers:
   - { key: pv1_energy_total,  name: PV1 Lifetime Energy,    grp: pv, address: 61, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
   - { key: pv2_energy_total,  name: PV2 Lifetime Energy,    grp: pv, address: 65, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
   - { key: pv_energy_total,   name: PV Lifetime Energy,     grp: pv, address: 91, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
+  # PV3-PV8 inputs (Growatt TL-XH map). Scan of 10.1.1.7 on 2026-12-07: their lifetime energy
+  # registers (67-90) read 0 and PV total (91) = PV1 + PV2 exactly, so only PV1/PV2 are wired on this
+  # inverter. Shipped disabled; enable if more MPPT inputs are connected.
+  - { key: pv3_voltage, name: PV3 Voltage, grp: pv, address: 11, dtype: u16, scale: 0.1, unit: V, kind: gauge, verified: false, enabled: false }
+  - { key: pv3_current, name: PV3 Current, grp: pv, address: 12, dtype: u16, scale: 0.1, unit: A, kind: gauge, verified: false, enabled: false }
+  - { key: pv3_power, name: PV3 Power, grp: pv, address: 13, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false, enabled: false }
+  - { key: pv3_energy_today, name: PV3 Daily Energy, grp: pv, address: 67, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: false, enabled: false }
+  - { key: pv3_energy_total, name: PV3 Lifetime Energy, grp: pv, address: 69, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false, enabled: false }
+  - { key: pv4_voltage, name: PV4 Voltage, grp: pv, address: 15, dtype: u16, scale: 0.1, unit: V, kind: gauge, verified: false, enabled: false }
+  - { key: pv4_current, name: PV4 Current, grp: pv, address: 16, dtype: u16, scale: 0.1, unit: A, kind: gauge, verified: false, enabled: false }
+  - { key: pv4_power, name: PV4 Power, grp: pv, address: 17, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false, enabled: false }
+  - { key: pv4_energy_today, name: PV4 Daily Energy, grp: pv, address: 71, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: false, enabled: false }
+  - { key: pv4_energy_total, name: PV4 Lifetime Energy, grp: pv, address: 73, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false, enabled: false }
+  - { key: pv5_voltage, name: PV5 Voltage, grp: pv, address: 19, dtype: u16, scale: 0.1, unit: V, kind: gauge, verified: false, enabled: false }
+  - { key: pv5_current, name: PV5 Current, grp: pv, address: 20, dtype: u16, scale: 0.1, unit: A, kind: gauge, verified: false, enabled: false }
+  - { key: pv5_power, name: PV5 Power, grp: pv, address: 21, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false, enabled: false }
+  - { key: pv5_energy_today, name: PV5 Daily Energy, grp: pv, address: 75, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: false, enabled: false }
+  - { key: pv5_energy_total, name: PV5 Lifetime Energy, grp: pv, address: 77, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false, enabled: false }
+  - { key: pv6_voltage, name: PV6 Voltage, grp: pv, address: 23, dtype: u16, scale: 0.1, unit: V, kind: gauge, verified: false, enabled: false }
+  - { key: pv6_current, name: PV6 Current, grp: pv, address: 24, dtype: u16, scale: 0.1, unit: A, kind: gauge, verified: false, enabled: false }
+  - { key: pv6_power, name: PV6 Power, grp: pv, address: 25, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false, enabled: false }
+  - { key: pv6_energy_today, name: PV6 Daily Energy, grp: pv, address: 79, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: false, enabled: false }
+  - { key: pv6_energy_total, name: PV6 Lifetime Energy, grp: pv, address: 81, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false, enabled: false }
+  - { key: pv7_voltage, name: PV7 Voltage, grp: pv, address: 27, dtype: u16, scale: 0.1, unit: V, kind: gauge, verified: false, enabled: false }
+  - { key: pv7_current, name: PV7 Current, grp: pv, address: 28, dtype: u16, scale: 0.1, unit: A, kind: gauge, verified: false, enabled: false }
+  - { key: pv7_power, name: PV7 Power, grp: pv, address: 29, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false, enabled: false }
+  - { key: pv7_energy_today, name: PV7 Daily Energy, grp: pv, address: 83, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: false, enabled: false }
+  - { key: pv7_energy_total, name: PV7 Lifetime Energy, grp: pv, address: 85, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false, enabled: false }
+  - { key: pv8_voltage, name: PV8 Voltage, grp: pv, address: 31, dtype: u16, scale: 0.1, unit: V, kind: gauge, verified: false, enabled: false }
+  - { key: pv8_current, name: PV8 Current, grp: pv, address: 32, dtype: u16, scale: 0.1, unit: A, kind: gauge, verified: false, enabled: false }
+  - { key: pv8_power, name: PV8 Power, grp: pv, address: 33, dtype: u32, scale: 0.1, unit: W, kind: gauge, verified: false, enabled: false }
+  - { key: pv8_energy_today, name: PV8 Daily Energy, grp: pv, address: 87, dtype: u32, scale: 0.1, unit: kWh, kind: daily, verified: false, enabled: false }
+  - { key: pv8_energy_total, name: PV8 Lifetime Energy, grp: pv, address: 89, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: false, enabled: false }
 
   # --- 3. Grid / AC output (verified) ---
   - { key: grid_frequency,    name: Grid Frequency,         grp: grid, address: 37, dtype: u16, scale: 0.01, unit: Hz, kind: gauge, verified: true }
