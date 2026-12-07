@@ -9,7 +9,7 @@ use std::time::{Duration, Instant};
 use chrono::{SubsecRound, Utc};
 use collector::modbus::Options;
 use collector::poller::{Poller, Target};
-use collector::{schedule, virtuals, writer};
+use collector::{requests, schedule, virtuals, writer};
 use common::registers::{Tag, TAG_COLUMNS};
 use common::settings::{self, ModbusSettings};
 use common::Config;
@@ -123,12 +123,20 @@ async fn main() -> anyhow::Result<()> {
     }
     let mut live = load_live(&pool, &cfg, None).await;
     tracing::info!(?live, "collector started");
+    if let Err(e) = requests::recover(&pool).await {
+        tracing::warn!("recovering device requests failed: {e:#}");
+    }
 
     'outer: loop {
         // Wait for the next aligned tick, watching for settings changes.
         let tick = schedule::next_tick(Utc::now(), live.interval);
         let mut ts = tick;
         loop {
+            // On-demand device requests (unit 12) run here, between polls, over the poller's
+            // own connection: the inverter's gateway accepts a single client.
+            while Utc::now() < tick && requests::process_one(&pool, &mut poller, &live.target).await
+            {
+            }
             let now = Utc::now();
             let Ok(left) = (tick - now).to_std() else {
                 break;

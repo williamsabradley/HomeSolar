@@ -4,6 +4,7 @@ pub mod db;
 pub mod expr;
 pub mod registers;
 pub mod settings;
+pub mod verify; // unit 12
 
 pub use config::Config;
 

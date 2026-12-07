@@ -38,7 +38,7 @@ async fn main() -> anyhow::Result<()> {
     // Like a real inverter, whole register ranges exist (unused ones read 0); anything
     // beyond them is an illegal address.
     let mut regs = Registers::default();
-    for a in (0..=124).chain(1000..=1124) {
+    for a in (0..=124).chain(1000..=1124).chain(3000..=3249) {
         regs.input.insert(a, 0);
         regs.holding.insert(a, 0);
     }

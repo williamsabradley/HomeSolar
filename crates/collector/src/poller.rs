@@ -108,14 +108,8 @@ impl Poller {
         }
     }
 
-    fn schedule_retry(&mut self) -> Duration {
-        let d = self.backoff.fail();
-        self.retry_at = Some(Instant::now() + d);
-        d
-    }
-
-    /// Run one poll of `tags` (non-virtual, enabled) against `target`.
-    pub async fn poll(&mut self, target: &Target, now: DateTime<Utc>, tags: &[Tag]) -> Poll {
+    /// Switch to `target`, resetting the connection and filter state if it changed.
+    fn retarget(&mut self, target: &Target) {
         if self.target.as_ref() != Some(target) {
             if self.target.is_some() {
                 tracing::info!(?target, "collector target changed");
@@ -130,6 +124,76 @@ impl Poller {
             self.ever_connected = false;
             self.target = Some(target.clone());
         }
+    }
+
+    /// The open Modbus connection to `target` (a real inverter, not the simulator), connecting
+    /// first if needed. While backing off after a failure this returns the reason instead.
+    async fn connect(&mut self, target: &Target) -> Result<&mut Client, String> {
+        if target.host.is_empty() {
+            return Err("no inverter host configured".into());
+        }
+        if self.client.is_none() {
+            if let Some(at) = self.retry_at {
+                let now = Instant::now();
+                if now < at {
+                    let left = at - now;
+                    return Err(format!(
+                        "not connected ({}); retrying in {:.0}s",
+                        self.down_reason.as_deref().unwrap_or("backing off"),
+                        left.as_secs_f64().ceil()
+                    ));
+                }
+            }
+            match Client::connect(&target.host, target.port, target.unit_id, target.opts).await {
+                Ok(c) => {
+                    if self.ever_connected {
+                        self.reconnects += 1;
+                    }
+                    self.ever_connected = true;
+                    self.retry_at = None;
+                    self.client = Some(c);
+                }
+                Err(e) => {
+                    let d = self.schedule_retry();
+                    tracing::warn!("modbus connect failed (retry in {d:?}): {e:#}");
+                    self.down_reason = Some(format!("connect failed: {e:#}"));
+                    return Err(format!("connect failed: {e:#}"));
+                }
+            }
+        }
+        Ok(self.client.as_mut().expect("connected above"))
+    }
+
+    /// On-demand access for device requests (unit 12, `requests.rs`): the connection the poll
+    /// loop uses, so the single-client gateway never sees a second client.
+    pub async fn request_client(&mut self, target: &Target) -> Result<&mut Client, String> {
+        self.retarget(target);
+        self.connect(target).await
+    }
+
+    /// Report that a device request lost the connection (IO error or timeout): drop it and
+    /// back off like a failed poll would.
+    pub fn request_failed(&mut self, error: &str) {
+        self.drop_client();
+        let d = self.schedule_retry();
+        tracing::warn!("modbus request failed, reconnecting in {d:?}: {error}");
+        self.down_reason = Some(error.to_string());
+    }
+
+    /// Simulated values for `tags` at `now` (simulator mode device requests).
+    pub fn simulate(&mut self, now: DateTime<Utc>, tags: &[Tag]) -> Vec<(i32, f64)> {
+        self.sim.step(now, tags)
+    }
+
+    fn schedule_retry(&mut self) -> Duration {
+        let d = self.backoff.fail();
+        self.retry_at = Some(Instant::now() + d);
+        d
+    }
+
+    /// Run one poll of `tags` (non-virtual, enabled) against `target`.
+    pub async fn poll(&mut self, target: &Target, now: DateTime<Utc>, tags: &[Tag]) -> Poll {
+        self.retarget(target);
         let mut poll = self.read(target, now, tags).await;
         let before = poll.values.len();
         self.filter.apply(tags, &mut poll.values);
@@ -161,48 +225,15 @@ impl Poller {
                 ..Poll::default()
             };
         }
-        if target.host.is_empty() {
-            return Poll {
-                error: Some("no inverter host configured".into()),
-                ..Poll::default()
-            };
-        }
-        if self.client.is_none() {
-            if let Some(at) = self.retry_at {
-                let now = Instant::now();
-                if now < at {
-                    let left = at - now;
-                    return Poll {
-                        error: Some(format!(
-                            "not connected ({}); retrying in {:.0}s",
-                            self.down_reason.as_deref().unwrap_or("backing off"),
-                            left.as_secs_f64().ceil()
-                        )),
-                        ..Poll::default()
-                    };
+        let client = match self.connect(target).await {
+            Ok(c) => c,
+            Err(error) => {
+                return Poll {
+                    error: Some(error),
+                    ..Poll::default()
                 }
             }
-            match Client::connect(&target.host, target.port, target.unit_id, target.opts).await {
-                Ok(c) => {
-                    if self.ever_connected {
-                        self.reconnects += 1;
-                    }
-                    self.ever_connected = true;
-                    self.retry_at = None;
-                    self.client = Some(c);
-                }
-                Err(e) => {
-                    let d = self.schedule_retry();
-                    tracing::warn!("modbus connect failed (retry in {d:?}): {e:#}");
-                    self.down_reason = Some(format!("connect failed: {e:#}"));
-                    return Poll {
-                        error: Some(format!("connect failed: {e:#}")),
-                        ..Poll::default()
-                    };
-                }
-            }
-        }
-        let client = self.client.as_mut().expect("connected above");
+        };
         match client.read_tags(tags).await {
             Ok(o) => {
                 // Only a successful read proves the link healthy; a dongle that accepts TCP but

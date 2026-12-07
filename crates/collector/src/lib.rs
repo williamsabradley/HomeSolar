@@ -3,6 +3,7 @@
 pub mod fake;
 pub mod modbus;
 pub mod poller;
+pub mod requests; // unit 12
 pub mod sanity;
 pub mod schedule;
 pub mod simulator;
