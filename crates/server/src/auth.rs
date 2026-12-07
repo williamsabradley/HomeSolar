@@ -65,12 +65,27 @@ pub fn session_user(jar: &SignedCookieJar) -> Option<String> {
     (exp > chrono::Utc::now().timestamp()).then(|| user.to_string())
 }
 
+/// The session's user, only if the cookie is valid AND that user still exists, so deleting or
+/// renaming a user ends their sessions immediately.
+pub async fn current_user(pool: &PgPool, jar: &SignedCookieJar) -> AppResult<Option<String>> {
+    let Some(user) = session_user(jar) else {
+        return Ok(None);
+    };
+    let exists: bool =
+        sqlx::query_scalar("SELECT EXISTS (SELECT 1 FROM users WHERE username = $1)")
+            .bind(&user)
+            .fetch_one(pool)
+            .await?;
+    Ok(exists.then_some(user))
+}
+
 pub async fn require_auth(
+    State(st): State<AppState>,
     jar: SignedCookieJar,
     req: Request,
     next: Next,
 ) -> Result<Response, AppError> {
-    if session_user(&jar).is_none() {
+    if current_user(&st.pool, &jar).await?.is_none() {
         return Err(AppError::Unauthorized);
     }
     Ok(next.run(req).await)
@@ -124,8 +139,13 @@ async fn logout(jar: SignedCookieJar) -> (SignedCookieJar, Json<serde_json::Valu
     )
 }
 
-async fn me(jar: SignedCookieJar) -> AppResult<Json<serde_json::Value>> {
-    let user = session_user(&jar).ok_or(AppError::Unauthorized)?;
+async fn me(
+    State(st): State<AppState>,
+    jar: SignedCookieJar,
+) -> AppResult<Json<serde_json::Value>> {
+    let user = current_user(&st.pool, &jar)
+        .await?
+        .ok_or(AppError::Unauthorized)?;
     Ok(Json(serde_json::json!({ "username": user })))
 }
 
