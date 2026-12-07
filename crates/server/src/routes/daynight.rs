@@ -121,11 +121,7 @@ async fn fetch(pool: &PgPool, from: DateTime<Utc>, to: DateTime<Utc>) -> AppResu
     for t in [Tier::M1, Tier::M15, Tier::H1] {
         oldest.push((t, tiering::oldest(pool, t).await?));
     }
-    let tier = choose_tier(
-        preferred_tier(to - from),
-        from.timestamp_millis(),
-        &oldest,
-    );
+    let tier = choose_tier(preferred_tier(to - from), from.timestamp_millis(), &oldest);
     let keys = [PV, AC, LOAD, IMPORT, EXPORT];
     let found: Vec<(String, i32)> = sqlx::query_as("SELECT key, id FROM tags WHERE key = ANY($1)")
         .bind(keys.map(String::from).to_vec())

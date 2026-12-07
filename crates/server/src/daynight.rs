@@ -277,12 +277,7 @@ pub struct Row {
 
 /// Group derived buckets into local calendar periods; returns rows (only periods with data)
 /// and the total over all buckets.
-pub fn group(
-    buckets: &[Bucket],
-    tz: Tz,
-    p: Period,
-    pv_threshold_w: f64,
-) -> (Vec<Row>, Stats) {
+pub fn group(buckets: &[Bucket], tz: Tz, p: Period, pv_threshold_w: f64) -> (Vec<Row>, Stats) {
     let mut by: BTreeMap<NaiveDate, Agg> = BTreeMap::new();
     for b in buckets {
         if let Some(d) = derive(b, pv_threshold_w) {
@@ -334,12 +329,7 @@ struct Slot {
 }
 
 /// Average 24-h profile by local time of day, in slots of `slot_min` minutes.
-pub fn profile(
-    buckets: &[Bucket],
-    tz: Tz,
-    slot_min: u32,
-    pv_threshold_w: f64,
-) -> Vec<ProfileSlot> {
+pub fn profile(buckets: &[Bucket], tz: Tz, slot_min: u32, pv_threshold_w: f64) -> Vec<ProfileSlot> {
     let n = (1440 / slot_min.max(1)) as usize;
     let mut slots = vec![Slot::default(); n];
     for b in buckets {
@@ -423,7 +413,10 @@ pub fn heatmap(buckets: &[Bucket], tz: Tz, pv_threshold_w: f64) -> Heatmap {
         ]);
     }
     Heatmap {
-        dates: dates.iter().map(|d| d.format("%Y-%m-%d").to_string()).collect(),
+        dates: dates
+            .iter()
+            .map(|d| d.format("%Y-%m-%d").to_string())
+            .collect(),
         cells,
         max_load_w: max_load,
     }
@@ -455,8 +448,16 @@ mod tests {
     #[test]
     fn classification_uses_threshold() {
         let ts = t0();
-        assert!(!derive(&b(ts, 50.0, 40.0, 300.0, 260.0, 0.0), 50.0).unwrap().is_day);
-        assert!(derive(&b(ts, 50.1, 40.0, 300.0, 260.0, 0.0), 50.0).unwrap().is_day);
+        assert!(
+            !derive(&b(ts, 50.0, 40.0, 300.0, 260.0, 0.0), 50.0)
+                .unwrap()
+                .is_day
+        );
+        assert!(
+            derive(&b(ts, 50.1, 40.0, 300.0, 260.0, 0.0), 50.0)
+                .unwrap()
+                .is_day
+        );
         assert!(derive(&b(ts, 120.0, 100.0, 300.0, 200.0, 0.0), 200.0).is_some_and(|d| !d.is_day));
         // pv missing: falls back to ac_power; both missing: night.
         let mut x = b(ts, 0.0, 900.0, 300.0, 0.0, 600.0);
@@ -506,10 +507,7 @@ mod tests {
         // 1 h of night at 400 W (60 × 1 min), 1 h of day: load 1000, ac 3000, export 2000.
         for i in 0..60 {
             let w = if i < 6 { 300.0 } else { 400.0 };
-            a.add(
-                &derive(&b(ts, 0.0, 0.0, w, w, 0.0), 50.0).unwrap(),
-                60.0,
-            );
+            a.add(&derive(&b(ts, 0.0, 0.0, w, w, 0.0), 50.0).unwrap(), 60.0);
             a.add(
                 &derive(&b(ts, 3100.0, 3000.0, 1000.0, 0.0, 2000.0), 50.0).unwrap(),
                 60.0,
@@ -555,8 +553,14 @@ mod tests {
         let sun = Utc.with_ymd_and_hms(2026, 12, 13, 15, 59, 0).unwrap(); // Sun 23:59 Perth
         assert_eq!(period_date(sun, PERTH, Period::Week), d(2026, 12, 7));
         assert_eq!(period_date(ts, PERTH, Period::Month), d(2026, 12, 1));
-        assert_eq!(next_period_date(d(2026, 12, 1), Period::Month), d(2027, 1, 1));
-        assert_eq!(next_period_date(d(2026, 12, 7), Period::Week), d(2026, 12, 14));
+        assert_eq!(
+            next_period_date(d(2026, 12, 1), Period::Month),
+            d(2027, 1, 1)
+        );
+        assert_eq!(
+            next_period_date(d(2026, 12, 7), Period::Week),
+            d(2026, 12, 14)
+        );
         assert_eq!(period_start(ts, PERTH, Period::Day), t0());
         assert_eq!(period_label(d(2026, 12, 1), Period::Month), "2026-12");
         // DST: Sydney skips 02:00-03:00 but midnight exists.

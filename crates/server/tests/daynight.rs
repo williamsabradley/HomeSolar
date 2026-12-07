@@ -13,7 +13,11 @@ fn minute(m: i64) -> (f64, f64, f64, f64, f64) {
         0.0
     };
     let ac = 0.96 * pv;
-    let load = if (420..1020).contains(&m) { 800.0 } else { 400.0 };
+    let load = if (420..1020).contains(&m) {
+        800.0
+    } else {
+        400.0
+    };
     let home = ac.min(load);
     (pv, ac, load, load - home, ac - home)
 }
@@ -126,7 +130,12 @@ async fn day_night_reports() {
         close(f(&r["night_load"]), kwh(night_load), 0.002, "night_load");
         close(f(&r["solar_to_home"]), kwh(solar), 0.002, "solar_to_home");
         close(f(&r["day_shortfall"]), kwh(day_imp), 0.002, "day_shortfall");
-        close(f(&r["night_shortfall"]), kwh(night_imp), 0.002, "night_shortfall");
+        close(
+            f(&r["night_shortfall"]),
+            kwh(night_imp),
+            0.002,
+            "night_shortfall",
+        );
         close(f(&r["export"]), kwh(export), 0.002, "export");
         close(f(&r["day_hours"]), day_min as f64 / 60.0, 0.01, "day_hours");
         close(
@@ -148,8 +157,18 @@ async fn day_night_reports() {
     // Sanity on the synthetic data itself: ~12 h of daylight, load fully met at midday.
     assert!(day_min > 600 && day_min < 720, "{day_min}");
     let tot = &body["totals"];
-    close(f(&tot["night_load"]), 3.0 * kwh(night_load), 0.005, "total night");
-    close(f(&tot["day_hours"]), 3.0 * day_min as f64 / 60.0, 0.02, "total day hours");
+    close(
+        f(&tot["night_load"]),
+        3.0 * kwh(night_load),
+        0.005,
+        "total night",
+    );
+    close(
+        f(&tot["day_hours"]),
+        3.0 * day_min as f64 / 60.0,
+        0.02,
+        "total day hours",
+    );
 
     // Weeks / months add up to the same totals.
     for p in ["week", "month"] {
@@ -213,7 +232,9 @@ async fn day_night_reports() {
         .to_str()
         .unwrap()
         .starts_with("text/csv"));
-    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    let bytes = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
     let text = String::from_utf8(bytes.to_vec()).unwrap();
     let lines: Vec<&str> = text.lines().collect();
     assert_eq!(lines.len(), 5, "{text}");
