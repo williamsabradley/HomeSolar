@@ -7,6 +7,7 @@ import { useAsync } from '../api/hooks';
 import { axisStyle, escapeHtml, legendBase, tooltipBase } from '../widgets/lib/chart';
 import { cssVar } from '../widgets/lib/palette';
 import { fmtKwh, todayLocal } from './ReportsApi';
+import { CostsPanel } from './CostsPanel';
 import {
   type Accuracy,
   BUCKETS,
@@ -477,6 +478,11 @@ export default function ForecastPage() {
           Each complete day is predicted from the days before it only, then compared with what happened.
         </p>
         <AccuracyTable acc={acc} />
+      </div>
+
+      <div className="card" style={{ marginTop: '1rem' }}>
+        <h2>Costs &amp; savings forecast</h2>
+        <CostsPanel mode="forecast" />
       </div>
     </div>
   );
