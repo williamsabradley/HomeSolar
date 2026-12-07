@@ -67,7 +67,8 @@ async fn insert_days(t: &support::TestApp, tz: chrono_tz::Tz, days: &[NaiveDate]
 }
 
 fn f(v: &Value, k: &str) -> f64 {
-    v[k].as_f64().unwrap_or_else(|| panic!("{k} missing in {v}"))
+    v[k].as_f64()
+        .unwrap_or_else(|| panic!("{k} missing in {v}"))
 }
 
 #[tokio::test]
@@ -104,11 +105,7 @@ async fn costs_end_to_end() {
 
     let from = server::routes::costs::local_midnight(tz, days[0]).to_rfc3339();
     let to = server::routes::costs::local_midnight(tz, today - Duration::days(1)).to_rfc3339();
-    let q = format!(
-        "period=day&from={}&to={}",
-        urlencode(&from),
-        urlencode(&to)
-    );
+    let q = format!("period=day&from={}&to={}", urlencode(&from), urlencode(&to));
     let (s, r) = t.get(&format!("/api/costs?{q}")).await;
     assert_eq!(s, StatusCode::OK, "{r}");
     let rows = r["rows"].as_array().unwrap();
@@ -149,8 +146,9 @@ async fn costs_end_to_end() {
     assert_eq!(s, StatusCode::OK, "{fc}");
     assert_eq!(fc["days_used"], json!(3));
     assert_eq!(fc["days"].as_array().unwrap().len(), 7);
-    assert_eq!(f(&fc["days"][0], "net_cost"), 5.87);
-    assert_eq!(f(&fc["days"][0]["band"], "net_cost_high"), 5.87);
+    assert_eq!(f(&fc["days"][0], "net_cost"), 5.87, "{fc}");
+    assert_eq!(f(&fc["days"][0]["band"], "net_cost_high"), 5.87, "{fc}");
+    assert_eq!(f(&fc["days"][0]["band"], "net_cost_low"), 5.87, "{fc}");
     let (s, fc) = t.get("/api/costs/forecast?method=yesterday").await;
     assert_eq!(s, StatusCode::OK);
     assert_eq!(fc["days_used"], json!(0));
@@ -224,6 +222,8 @@ async fn get_raw(t: &support::TestApp, path: &str) -> String {
         .unwrap();
     let res = t.app.clone().oneshot(req).await.unwrap();
     assert_eq!(res.status(), StatusCode::OK);
-    let b = axum::body::to_bytes(res.into_body(), 1 << 20).await.unwrap();
+    let b = axum::body::to_bytes(res.into_body(), 1 << 20)
+        .await
+        .unwrap();
     String::from_utf8(b.to_vec()).unwrap()
 }

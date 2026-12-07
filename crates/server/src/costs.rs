@@ -191,8 +191,7 @@ impl Tariff {
             self.currency = aud();
         }
         let rate_ok = |c: f64| c.is_finite() && (0.0..=1000.0).contains(&c);
-        if !self.supply_c_per_day.is_finite() || !(0.0..=10000.0).contains(&self.supply_c_per_day)
-        {
+        if !self.supply_c_per_day.is_finite() || !(0.0..=10000.0).contains(&self.supply_c_per_day) {
             return Err("supply_c_per_day must be between 0 and 10000 c/day".into());
         }
         if NaiveDate::parse_from_str(self.effective_from.trim(), "%Y-%m-%d").is_err() {
@@ -804,7 +803,9 @@ impl DayProfile {
                 let v = self.slots[s];
                 let local = match (s == from_slot, first_at) {
                     (true, Some(t)) => t,
-                    _ => date.and_hms_opt((s / 4) as u32, (s % 4) as u32 * 15, 0).unwrap(),
+                    _ => date
+                        .and_hms_opt((s / 4) as u32, (s % 4) as u32 * 15, 0)
+                        .unwrap(),
                 };
                 Interval {
                     local,
@@ -1113,10 +1114,22 @@ mod tests {
     fn periods_and_rollup() {
         let d = NaiveDate::from_ymd_opt(2026, 12, 10).unwrap(); // Thursday
         assert_eq!(Period::Week.start(d).to_string(), "2026-12-07");
-        assert_eq!(Period::Month.next(Period::Month.start(d)).to_string(), "2027-01-01");
-        assert_eq!(Period::Day.default_from(d).unwrap().to_string(), "2026-11-10");
-        assert_eq!(Period::Month.default_from(d).unwrap().to_string(), "2026-01-01");
-        assert_eq!(Period::Week.default_from(d).unwrap().to_string(), "2026-09-21");
+        assert_eq!(
+            Period::Month.next(Period::Month.start(d)).to_string(),
+            "2027-01-01"
+        );
+        assert_eq!(
+            Period::Day.default_from(d).unwrap().to_string(),
+            "2026-11-10"
+        );
+        assert_eq!(
+            Period::Month.default_from(d).unwrap().to_string(),
+            "2026-01-01"
+        );
+        assert_eq!(
+            Period::Week.default_from(d).unwrap().to_string(),
+            "2026-09-21"
+        );
         let mut days = BTreeMap::new();
         let one = Totals {
             import_c: 100.0,
@@ -1130,7 +1143,7 @@ mod tests {
         assert_eq!(rows.len(), 2);
         assert_eq!(rows[0].1.days, 1);
         assert_eq!(rows[1].1.net_c(), 150.0);
-        let rows = roll_up(&days, Period::Week, d - Duration::days(3), d);
+        let rows = roll_up(&days, Period::Week, d - Duration::days(4), d);
         assert_eq!(rows.len(), 2); // weeks of Nov 30 and Dec 7
     }
 

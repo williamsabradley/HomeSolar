@@ -64,7 +64,10 @@ async fn get_tariff(State(st): State<AppState>) -> AppResult<Json<Tariff>> {
     Ok(Json(load_tariff(&st.pool).await?))
 }
 
-async fn put_tariff(State(st): State<AppState>, Json(body): Json<Value>) -> AppResult<Json<Tariff>> {
+async fn put_tariff(
+    State(st): State<AppState>,
+    Json(body): Json<Value>,
+) -> AppResult<Json<Tariff>> {
     let mut t: Tariff = parse_body(body)?;
     t.validate().map_err(bad)?;
     common::settings::set(&st.pool, costs::SETTINGS_KEY, &t).await?;
@@ -79,10 +82,7 @@ async fn get_presets() -> Json<Vec<Preset>> {
 pub fn local_midnight(tz: Tz, d: NaiveDate) -> DateTime<Utc> {
     let t = d.and_time(NaiveTime::MIN);
     (0..4)
-        .find_map(|h| {
-            tz.from_local_datetime(&(t + Duration::hours(h)))
-                .earliest()
-        })
+        .find_map(|h| tz.from_local_datetime(&(t + Duration::hours(h))).earliest())
         .map(|x| x.with_timezone(&Utc))
         .unwrap_or_else(|| Utc.from_utc_datetime(&t))
 }
@@ -90,6 +90,16 @@ pub fn local_midnight(tz: Tz, d: NaiveDate) -> DateTime<Utc> {
 fn floor_to(t: DateTime<Utc>, secs: i64) -> DateTime<Utc> {
     let s = t.timestamp();
     DateTime::from_timestamp(s - s.rem_euclid(secs), 0).unwrap_or(t)
+}
+
+/// First bucket boundary at or after `t` (the first whole bucket a tier fully covers).
+fn ceil_to(t: DateTime<Utc>, secs: i64) -> DateTime<Utc> {
+    let f = floor_to(t, secs);
+    if f == t {
+        t
+    } else {
+        f + Duration::seconds(secs)
+    }
 }
 
 /// Priced-ready intervals for [from, to), read from the tiers described in the module docs.
@@ -121,11 +131,11 @@ pub async fn fetch_intervals(
     let yesterday = now.with_timezone(&tz).date_naive() - Duration::days(1);
     let mut cut_1m = local_midnight(tz, yesterday);
     if let Some(o) = to_dt(tiering::oldest(pool, Tier::M1).await?) {
-        cut_1m = cut_1m.max(floor_to(o, 900) + Duration::minutes(15));
+        cut_1m = cut_1m.max(ceil_to(o, 900));
     }
     let mut cut_15m = floor_to(now - Duration::days(35), 3600);
     if let Some(o) = to_dt(tiering::oldest(pool, Tier::M15).await?) {
-        cut_15m = cut_15m.max(floor_to(o, 3600) + Duration::hours(1));
+        cut_15m = cut_15m.max(ceil_to(o, 3600));
     }
     // Keep cuts aligned to the coarser side's bucket width so no bucket is counted twice.
     let cut_1m = floor_to(cut_1m, 900);
@@ -213,8 +223,11 @@ async fn oldest_data(pool: &PgPool) -> AppResult<Option<DateTime<Utc>>> {
 
 async fn compute(st: &AppState, q: &CostsQuery) -> AppResult<CostsResponse> {
     let period_s = q.period.as_deref().unwrap_or("day");
-    let period = Period::parse(period_s)
-        .ok_or_else(|| bad(format!("period must be day, week, month or year, not {period_s:?}")))?;
+    let period = Period::parse(period_s).ok_or_else(|| {
+        bad(format!(
+            "period must be day, week, month or year, not {period_s:?}"
+        ))
+    })?;
     let tz = st.cfg.timezone;
     let now = Utc::now();
     let today = now.with_timezone(&tz).date_naive();
@@ -481,9 +494,8 @@ pub fn build_forecast(
     let week = usable(1, 7);
     let month = usable(1, 30);
     let mean = |ds: &[NaiveDate]| -> Option<DayProfile> {
-        (!ds.is_empty()).then(|| {
-            costs::mean_profile(&ds.iter().map(|d| &profiles[d]).collect::<Vec<_>>())
-        })
+        (!ds.is_empty())
+            .then(|| costs::mean_profile(&ds.iter().map(|d| &profiles[d]).collect::<Vec<_>>()))
     };
     let (profile, band_days) = match method {
         "yesterday" => (mean(&yday), yday.clone()),
@@ -509,7 +521,8 @@ pub fn build_forecast(
         all.extend(p.intervals(today, slot, frac, Some(now_local)));
         price_one(tariff, today, &all)
     };
-    let predict = |d: NaiveDate, p: &DayProfile| price_one(tariff, d, &p.intervals(d, 0, 1.0, None));
+    let predict =
+        |d: NaiveDate, p: &DayProfile| price_one(tariff, d, &p.intervals(d, 0, 1.0, None));
 
     let mut insight_totals = Totals::default();
     for t in hist_days.values() {
@@ -548,11 +561,21 @@ pub fn build_forecast(
     };
 
     let projected_today = today_with(&profile);
-    let today_band = make_band(&band_profiles.iter().map(|p| today_with(p)).collect::<Vec<_>>());
+    let today_band = make_band(
+        &band_profiles
+            .iter()
+            .map(|p| today_with(p))
+            .collect::<Vec<_>>(),
+    );
     let days = (1..=n_days)
         .map(|i| {
             let d = today + Duration::days(i);
-            let band = make_band(&band_profiles.iter().map(|p| predict(d, p)).collect::<Vec<_>>());
+            let band = make_band(
+                &band_profiles
+                    .iter()
+                    .map(|p| predict(d, p))
+                    .collect::<Vec<_>>(),
+            );
             DayForecast {
                 date: d.to_string(),
                 amounts: predict(d, &profile).row(),
@@ -569,10 +592,7 @@ pub fn build_forecast(
     let mut d = m_start;
     while d < m_end {
         if d != today {
-            let measured = d < today
-                && profiles
-                    .get(&d)
-                    .is_some_and(|p| p.coverage() >= MIN_SLOTS);
+            let measured = d < today && profiles.get(&d).is_some_and(|p| p.coverage() >= MIN_SLOTS);
             match hist_days.get(&d).filter(|_| measured) {
                 Some(t) => {
                     month_t.add(t);
@@ -817,7 +837,9 @@ mod tests {
         assert_eq!(ev.annual_diff_vs_current, Some(-131.98));
         let (days, plans) = compare(&costs::default_tariff(), &[]);
         assert_eq!(days, 0);
-        assert!(plans.iter().all(|p| p.annual_net_cost.is_none() && !p.cheapest));
+        assert!(plans
+            .iter()
+            .all(|p| p.annual_net_cost.is_none() && !p.cheapest));
     }
 
     #[test]
@@ -844,7 +866,10 @@ mod tests {
         assert_eq!(p.net_cost, 5.87);
         assert_eq!(f.today.actual.import_kwh, 6.0);
         // 91 identical days, 365 days of savings.
-        assert_eq!(f.projected_quarter_bill, Some(5.874 * 91.0_f64).map(|v| (v * 100.0).round() / 100.0));
+        assert_eq!(
+            f.projected_quarter_bill,
+            Some(5.874 * 91.0_f64).map(|v| (v * 100.0).round() / 100.0)
+        );
         assert_eq!(f.projected_annual_savings, Some(1204.79)); // 330.08c × 365
         let m = f.projected_month.as_ref().unwrap();
         assert_eq!(m.days_actual + m.days_predicted, 31);
