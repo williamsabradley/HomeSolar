@@ -1,0 +1,103 @@
+#!/usr/bin/env bash
+# Verify every catalog register on the inverter through the running site (unit 12).
+#
+#   scripts/verify-registers [base_url=http://localhost:9000]
+#
+# The collector performs the reads over its own Modbus connection (the inverter's gateway
+# accepts only one client), so this works while the site is live. Read-only: FC 3/4 only.
+# Login comes from ADMIN_USER / ADMIN_PASSWORD in the environment, else from
+# ~/homesolar-run/env. Credentials are never printed.
+# Exit status: 0 if every enabled register read OK, 1 if any enabled register failed,
+# 2 on usage/login/request errors.
+set -euo pipefail
+BASE="${1:-http://localhost:9000}"
+BASE="${BASE%/}"
+TIMEOUT_S="${VERIFY_TIMEOUT_S:-300}"
+
+for tool in curl jq; do
+  command -v "$tool" >/dev/null || { echo "verify-registers: $tool is required" >&2; exit 2; }
+done
+
+user="${ADMIN_USER:-}"
+pass="${ADMIN_PASSWORD:-}"
+envfile="$HOME/homesolar-run/env"
+if { [ -z "$user" ] || [ -z "$pass" ]; } && [ -r "$envfile" ]; then
+  # Read only the two keys; do not source the file (and never echo the values).
+  val() { sed -n "s/^[[:space:]]*\(export[[:space:]]\+\)\?$1=//p" "$envfile" | tail -1 | sed -e 's/^"\(.*\)"$/\1/' -e "s/^'\(.*\)'$/\1/"; }
+  [ -n "$user" ] || user="$(val ADMIN_USER)"
+  [ -n "$pass" ] || pass="$(val ADMIN_PASSWORD)"
+fi
+if [ -z "$user" ] || [ -z "$pass" ]; then
+  echo "verify-registers: set ADMIN_USER and ADMIN_PASSWORD (or provide $envfile)" >&2
+  exit 2
+fi
+
+jar="$(mktemp)"
+trap 'rm -f "$jar"' EXIT
+api() { # method path [json-body]
+  local args=(-sS -b "$jar" -c "$jar" -X "$1" -w '\n%{http_code}')
+  [ $# -ge 3 ] && args+=(-H 'content-type: application/json' --data-binary @-)
+  if [ $# -ge 3 ]; then printf '%s' "$3" | curl "${args[@]}" "$BASE/api$2"; else curl "${args[@]}" "$BASE/api$2"; fi
+}
+# Split "body\nstatus" and fail on non-2xx.
+call() {
+  local out code body
+  out="$(api "$@")" || { echo "verify-registers: request to $BASE failed" >&2; exit 2; }
+  code="${out##*$'\n'}"; body="${out%$'\n'*}"
+  if [ "${code:0:1}" != 2 ]; then
+    echo "verify-registers: $1 $2 -> HTTP $code: $(jq -r '.error? // .' <<<"$body" 2>/dev/null || echo "$body")" >&2
+    exit 2
+  fi
+  printf '%s' "$body"
+}
+
+# Via the environment, not argv (argv is visible to other users in ps).
+login="$(HS_U="$user" HS_P="$pass" jq -cn '{username: env.HS_U, password: env.HS_P}')"
+unset pass
+call POST /auth/login "$login" >/dev/null
+unset login
+
+id="$(call POST /registers/verify | jq -r .request_id)"
+echo "verification request $id queued; waiting for the collector…" >&2
+deadline=$(( $(date +%s) + TIMEOUT_S ))
+while :; do
+  req="$(call GET "/registers/requests/$id")"
+  status="$(jq -r .status <<<"$req")"
+  case "$status" in
+    done) break ;;
+    error) echo "verify-registers: request failed: $(jq -r '.result.error // "unknown error"' <<<"$req")" >&2
+           # Partial results may still have been stored; show them below.
+           break ;;
+  esac
+  if [ "$(date +%s)" -ge "$deadline" ]; then
+    echo "verify-registers: gave up after ${TIMEOUT_S}s (status $status)" >&2
+    exit 2
+  fi
+  sleep 1
+done
+
+res="$(call GET /registers/verify)"
+jq -r '
+  def fmt: if . == null then "-" else (. * 1000 | round / 1000 | tostring) end;
+  def hex: [.[] | . as $w | "0123456789ABCDEF" as $d
+             | [($w / 4096 | floor) % 16, ($w / 256 | floor) % 16, ($w / 16 | floor) % 16, $w % 16]
+             | map($d[.:.+1]) | join("")] | join(" ");
+  (["KEY","EN","REG","TYPE","RAW","VALUE","RESULT"] | @tsv),
+  (.tags[] |
+    [ .key,
+      (if .enabled then "y" else "n" end),
+      "fc\(if .fc == 3 then 3 else 4 end):\(.address)",
+      .dtype,
+      (if .last_test_raw then (.last_test_raw | hex) else "-" end),
+      (if .last_test_ok then "\(.last_test_value | fmt) \(.unit)" else "-" end),
+      (if .last_test_ok == null then "UNTESTED"
+       elif .last_test_ok | not then "FAIL: \(.last_test_error)"
+       elif (.warnings | length) > 0 then "WARN: \(.warnings | join("; "))"
+       else "OK" end)
+    ] | @tsv)' <<<"$res" | column -t -s $'\t'
+echo
+jq -r '.summary | "total \(.total)  ok \(.ok)  failed \(.failed) (enabled: \(.failed_enabled))  warnings \(.warnings)  untested \(.untested)  tested_at \(.tested_at // "-")\(if .simulated then "  [SIMULATED]" else "" end)"' <<<"$res"
+
+failed="$(jq -r '.summary.failed_enabled' <<<"$res")"
+[ "${status:-}" = done ] || exit 2
+[ "$failed" = 0 ] || exit 1

@@ -1,4 +1,6 @@
 //! Unit 2 (settings): Modbus connection settings, collector status, and one-off test reads.
+//! Test reads go through the running collector (unit 12, `registers.rs`); a direct connection
+//! is used only when no collector is running.
 use std::time::Duration;
 
 use axum::{
@@ -113,6 +115,11 @@ pub struct TestReadResult {
     /// Decoded and scaled value.
     pub value: Option<f64>,
     pub ms: u64,
+    /// `collector` (queued to the running collector, unit 12) or `direct` (own connection,
+    /// used only when no collector is running).
+    pub via: &'static str,
+    /// True when the collector answered from its simulator.
+    pub simulated: bool,
 }
 
 struct Plan {
@@ -184,6 +191,11 @@ async fn test_read(
 ) -> AppResult<Json<TestReadResult>> {
     let req: TestRead = parse_body(body)?;
     let p = plan(&st, req).await?;
+    // The inverter's gateway accepts one client and the collector holds it: when the
+    // collector is running, it performs the read over its own connection (unit 12).
+    if super::registers::collector_alive(&st.pool).await? {
+        return read_via_collector(&st, &p).await.map(Json);
+    }
     let ms: ModbusSettings = settings::get(&st.pool, settings::MODBUS)
         .await?
         .ok_or_else(|| bad("Modbus settings have not been saved yet"))?;
@@ -212,7 +224,61 @@ async fn test_read(
         value: raw.map(|r| r * p.scale),
         words,
         ms: started.elapsed().as_millis() as u64,
+        via: "direct",
+        simulated: false,
     }))
+}
+
+/// How long `POST /modbus/test-read` waits for the collector to answer.
+const COLLECTOR_READ_TIMEOUT: Duration = Duration::from_secs(15);
+
+/// Queue a `read` request for the collector and wait for its answer.
+async fn read_via_collector(st: &AppState, p: &Plan) -> AppResult<TestReadResult> {
+    use super::registers;
+    let params = serde_json::json!({ "fc": p.fc, "address": p.address, "count": p.count });
+    let id = registers::enqueue(&st.pool, "read", &params).await?;
+    let r = registers::wait(&st.pool, id, COLLECTOR_READ_TIMEOUT).await?;
+    let result = r.result.unwrap_or(Value::Null);
+    match r.status.as_str() {
+        "done" => {
+            let words: Vec<u16> = result
+                .get("words")
+                .and_then(|w| serde_json::from_value(w.clone()).ok())
+                .ok_or_else(|| {
+                    AppError::Other(anyhow::anyhow!("collector result without words"))
+                })?;
+            let raw = p.dtype.and_then(|d| d.decode(&words));
+            Ok(TestReadResult {
+                fc: p.fc,
+                address: p.address,
+                count: p.count,
+                raw,
+                value: raw.map(|r| r * p.scale),
+                words,
+                ms: result.get("ms").and_then(Value::as_u64).unwrap_or(0),
+                via: "collector",
+                simulated: result.get("simulated") == Some(&Value::Bool(true)),
+            })
+        }
+        "error" => {
+            let msg = result
+                .get("error")
+                .and_then(Value::as_str)
+                .unwrap_or("unknown error");
+            if msg.starts_with("cancelled") {
+                Err(bad(format!(
+                    "the collector did not pick up the read within {}s (busy or stalled)",
+                    COLLECTOR_READ_TIMEOUT.as_secs()
+                )))
+            } else {
+                Err(bad(msg.to_string()))
+            }
+        }
+        _ => Err(bad(format!(
+            "the collector did not finish the read within {}s (request {id} is still running)",
+            COLLECTOR_READ_TIMEOUT.as_secs()
+        ))),
+    }
 }
 
 /// Short-lived connection: connect, read one block, drop. Note: single-client gateways (some

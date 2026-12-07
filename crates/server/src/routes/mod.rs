@@ -7,6 +7,7 @@ pub mod dashboards; // unit 6
 pub mod energy; // unit 5
 pub mod events; // unit 10
 pub mod live; // unit 8
+pub mod registers; // unit 12
 pub mod series; // unit 3
 pub mod settings; // unit 2
 pub mod storage; // unit 4
@@ -27,4 +28,5 @@ pub fn router() -> Router<AppState> {
         .merge(trends::router())
         .merge(events::router())
         .merge(virtuals::router())
+        .merge(registers::router())
 }
