@@ -1,6 +1,12 @@
+# Keep the build context small and reproducible: no host build output, deps, secrets or worktrees.
+.git
+.claude
+.e2e
+.env
+.deployed
 target
 web/node_modules
 web/dist
-.git
-.env
-.e2e
+web/*.tsbuildinfo
+docs
+*.log
