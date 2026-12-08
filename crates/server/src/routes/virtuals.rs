@@ -12,7 +12,7 @@ use axum::{
     Json, Router,
 };
 use chrono::{DateTime, Duration, DurationRound, Utc};
-use common::expr::{Expr, SlotState};
+use common::expr::{local_day, secs_since_local_midnight, Expr, SlotState};
 use common::registers::{Tag, TAG_COLUMNS};
 use serde::{Deserialize, Serialize};
 use serde_json::{json, Value};
@@ -588,9 +588,10 @@ async fn start_backfill(
     });
     common::settings::set(&st.pool, &progress_key(t.id), &started).await?;
     let pool = st.pool.clone();
+    let tz = st.cfg.timezone;
     tokio::spawn(async move {
         let _guard = guard;
-        let res = run_backfill(&pool, &t, &expr, &ids, from, to).await;
+        let res = run_backfill(&pool, &t, &expr, &ids, from, to, tz).await;
         let status = match &res {
             Ok(n) => {
                 tracing::info!(tag = %t.key, written = n, "virtual backfill done");
@@ -625,6 +626,7 @@ async fn run_backfill(
     ids: &HashMap<String, i32>,
     from: DateTime<Utc>,
     to: DateTime<Utc>,
+    tz: chrono_tz::Tz,
 ) -> anyhow::Result<u64> {
     let key_of: HashMap<i32, &str> = ids.iter().map(|(k, v)| (*v, k.as_str())).collect();
     let id_list: Vec<i32> = ids.values().copied().collect();
@@ -639,6 +641,21 @@ async fn run_backfill(
         .fetch_optional(pool)
         .await?;
         state[0] = SlotState::with_acc(before.unwrap_or(0.0));
+    }
+    if expr.uses_day_avg() {
+        // avg_today covers the whole local day: replay [midnight, from) first, unwritten.
+        let midnight =
+            from - Duration::milliseconds((secs_since_local_midnight(from, tz) * 1000.0) as i64);
+        let rows: Vec<(DateTime<Utc>, i32, f64)> = sqlx::query_as(
+            "SELECT ts, tag_id, value FROM samples
+             WHERE tag_id = ANY($1) AND ts >= $2 AND ts < $3 ORDER BY ts",
+        )
+        .bind(&id_list)
+        .bind(midnight)
+        .bind(from)
+        .fetch_all(pool)
+        .await?;
+        compute(expr, &mut state, &key_of, &rows, tz);
     }
     let total = (to - from).num_milliseconds().max(1) as f64;
     let mut written: u64 = 0;
@@ -655,7 +672,7 @@ async fn run_backfill(
         .bind(w_end)
         .fetch_all(pool)
         .await?;
-        let (ts_out, val_out) = compute(expr, &mut state, &key_of, &rows);
+        let (ts_out, val_out) = compute(expr, &mut state, &key_of, &rows, tz);
         let mut tx = pool.begin().await?;
         sqlx::query("DELETE FROM samples WHERE tag_id = $1 AND ts >= $2 AND ts < $3")
             .bind(t.id)
@@ -772,6 +789,7 @@ fn compute(
     state: &mut [SlotState],
     key_of: &HashMap<i32, &str>,
     rows: &[(DateTime<Utc>, i32, f64)],
+    tz: chrono_tz::Tz,
 ) -> (Vec<DateTime<Utc>>, Vec<f64>) {
     let (mut ts_out, mut val_out) = (Vec::new(), Vec::new());
     let mut vars: HashMap<&str, f64> = HashMap::new();
@@ -787,10 +805,18 @@ fn compute(
         }
         let get = |k: &str| vars.get(k).copied();
         let t_s = ts.timestamp_millis() as f64 / 1000.0;
+        let day = local_day(ts, tz);
         let slots: Vec<Option<f64>> = state
             .iter_mut()
             .enumerate()
-            .map(|(n, st)| st.step(expr.slots[n].func, t_s, expr.eval_slot_arg(n, &get).ok()))
+            .map(|(n, st)| {
+                st.step(
+                    expr.slots[n].func,
+                    t_s,
+                    day,
+                    expr.eval_slot_arg(n, &get).ok(),
+                )
+            })
             .collect();
         if let Ok(v) = expr.eval_slots(&get, &slots) {
             ts_out.push(ts);
@@ -914,7 +940,7 @@ mod tests {
             (at(72), 1, 1000.0), // q missing: no output
         ];
         let mut st = vec![SlotState::default(); 1];
-        let (ts, v) = compute(&expr, &mut st, &key_of, &rows);
+        let (ts, v) = compute(&expr, &mut st, &key_of, &rows, chrono_tz::UTC);
         assert_eq!(ts, vec![at(0), at(36)]);
         assert_eq!(v, vec![0.0, 0.01]);
         // The integral kept accumulating at the ts where q was missing.

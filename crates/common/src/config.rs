@@ -23,9 +23,9 @@ pub struct Config {
     pub poll_interval_s: f64,
 }
 
-/// The owner's Growatt MOD TL3-XH (Modbus TCP gateway). Set MODBUS_HOST to override; the
-/// collector falls back to the simulator only when SIMULATOR=1 or the host is empty.
-pub const DEFAULT_MODBUS_HOST: &str = "10.1.1.7";
+/// No inverter by default: set MODBUS_HOST to your inverter's Modbus TCP address. The collector
+/// runs the simulator when SIMULATOR=1 or the host is empty.
+pub const DEFAULT_MODBUS_HOST: &str = "";
 
 fn var(name: &str, default: &str) -> String {
     env::var(name)

@@ -1,6 +1,6 @@
 # HomeSolar: conventions
 
-Self-hosted Growatt SPH (hybrid) monitor. The Rust backend lives in a cargo workspace, the UI is React/TS, the database is TimescaleDB, and it serves on port 9000 in production.
+Self-hosted Growatt monitor (tested on a MOD TL3-XH, TL-XH register map). The Rust backend lives in a cargo workspace, the UI is React/TS, the database is TimescaleDB, and it serves on port 9000 in production.
 
 ## Layout
 - `crates/common`: config (env), db connect/migrate/seed, `registers` (DType decode, `Tag`), `settings` (JSON kv).
@@ -16,7 +16,7 @@ Self-hosted Growatt SPH (hybrid) monitor. The Rust backend lives in a cargo work
 - `scripts/npm <args>`: npm in `node:22-alpine` for `web/`.
 - `scripts/test [rust|web]`: Rust tests run against the shared dev DB (`scripts/devdb`, port 55432); web tests run typecheck and vitest.
 - `scripts/e2e.sh up <name> <port>`, then `scripts/e2e.sh curl /api/...`, then `scripts/e2e.sh down`. This starts the server and a simulated collector on a fresh DB, logged in with the throwaway e2e login.
-- Production: `docker compose up -d --build` (port `${HTTP_PORT:-9000}`).
+- Production: `docker compose up -d --build` (port `${HTTP_PORT:-9000}`). The live site deploys with `scripts/deploy.sh` (release image build, restart server + collector, smoke test, rollback to `homesolar:prev`).
 - Never use `pkill -f` with patterns matching `homesolar`, because it kills your own shell. Stop processes with `scripts/e2e.sh down` or a PID.
 
 ## Code style

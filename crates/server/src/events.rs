@@ -270,7 +270,7 @@ impl Default for EventConfig {
             grid_for_s: 30.0,
             pv_v_max: 1000.0,
             stale_s: 60.0,
-            disconnect_for_s: 10.0,
+            disconnect_for_s: 60.0,
             daily_summary: true,
         }
     }

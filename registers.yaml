@@ -33,7 +33,7 @@ registers:
   - { key: pv1_energy_total,  name: PV1 Lifetime Energy,    grp: pv, address: 61, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
   - { key: pv2_energy_total,  name: PV2 Lifetime Energy,    grp: pv, address: 65, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
   - { key: pv_energy_total,   name: PV Lifetime Energy,     grp: pv, address: 91, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
-  # PV3-PV8 inputs (Growatt TL-XH map). Scan of 10.1.1.7 on 2026-12-07: their lifetime energy
+  # PV3-PV8 inputs (Growatt TL-XH map). Scan of the test inverter on 2026-12-07: their lifetime energy
   # registers (67-90) read 0 and PV total (91) = PV1 + PV2 exactly, so only PV1/PV2 are wired on this
   # inverter. Shipped disabled; enable if more MPPT inputs are connected.
   - { key: pv3_voltage, name: PV3 Voltage, grp: pv, address: 11, dtype: u16, scale: 0.1, unit: V, kind: gauge, verified: false, enabled: false }
@@ -80,14 +80,14 @@ registers:
   - { key: l2_power,          name: L2 Output Power,        grp: grid, address: 44, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: true }
   - { key: l3_power,          name: L3 Output Power,        grp: grid, address: 48, dtype: u32, scale: 0.1,  unit: VA, kind: gauge, verified: true }
 
-  # --- 4. System extras (verified on 10.1.1.7) ---
+  # --- 4. System extras (verified on the test inverter) ---
   - { key: work_time_total,   name: Total Work Time,        grp: system, address: 57, dtype: u32, scale: 0.000138889, unit: h, kind: counter, verified: true, description: "raw unit 0.5 s" }
   - { key: ipm_temp,          name: IPM Temperature,        grp: system, address: 94, dtype: u16, scale: 0.1, unit: "°C", kind: gauge, verified: true }
   - { key: bus_voltage_p,     name: P-Bus Voltage,          grp: system, address: 98, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: true }
   - { key: bus_voltage_n,     name: N-Bus Voltage,          grp: system, address: 99, dtype: u16, scale: 0.1, unit: V,    kind: gauge, verified: true }
   - { key: boost_temp,        name: Boost Temperature,      grp: system, address: 95, dtype: u16, scale: 0.1, unit: "°C", kind: gauge, verified: true, description: "Temperature 3 (boost)." }
 
-  # --- 5. Grid meter / house load (MOD TL3-XH input registers 3000+, verified on 10.1.1.7) ---
+  # --- 5. Grid meter / house load (MOD TL3-XH input registers 3000+, verified on the test inverter) ---
   # Cross-check 2026-12-07 12:30 local: AC 4963 W = load 4415 W + export 930 W (±losses); 3001/3023/3049/3051 match registers 1/35/53/55.
   - { key: grid_import_power, name: Grid Import Power,      grp: grid,      address: 3041, dtype: u32, scale: 0.1, unit: W,   kind: gauge,   verified: true, description: "Ptouser total: power imported from the grid." }
   - { key: grid_export_power, name: Grid Export Power,      grp: grid,      address: 3043, dtype: u32, scale: 0.1, unit: W,   kind: gauge,   verified: true, description: "Ptogrid total: power exported to the grid." }
@@ -97,7 +97,7 @@ registers:
   - { key: l23_voltage,       name: Line Voltage L2-L3,     grp: grid,      address: 3039, dtype: u16, scale: 0.1, unit: V,   kind: gauge,   verified: true }
   - { key: l31_voltage,       name: Line Voltage L3-L1,     grp: grid,      address: 3040, dtype: u16, scale: 0.1, unit: V,   kind: gauge,   verified: true }
 
-  # --- 6. Energy counters (MOD TL3-XH, verified on 10.1.1.7) ---
+  # --- 6. Energy counters (MOD TL3-XH, verified on the test inverter) ---
   # Day balance check: gen 28.7 + import 0.7 ≈ export 12.4 + load 18.9 (kWh).
   - { key: import_today,      name: Grid Import Today,          grp: energy, address: 3067, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: true }
   - { key: import_total,      name: Grid Import Lifetime,       grp: energy, address: 3069, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
@@ -106,7 +106,7 @@ registers:
   - { key: load_today,        name: House Consumption Today,    grp: energy, address: 3075, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   verified: true }
   - { key: load_total,        name: House Consumption Lifetime, grp: energy, address: 3077, dtype: u32, scale: 0.1, unit: kWh, kind: counter, verified: true }
 
-  # --- 7. Battery (MOD TL3-XH BMS block 3125+). No battery detected on 10.1.1.7 (block reads all zero),
+  # --- 7. Battery (MOD TL3-XH BMS block 3125+). No battery detected on the test inverter (block reads all zero),
   #        so these are UNVERIFIED and DISABLED. Enable after confirming with Settings -> Test read once a battery is fitted.
   - { key: discharge_today,   name: Battery Discharge Today,    grp: battery, address: 3125, dtype: u32, scale: 0.1, unit: kWh, kind: daily,   enabled: false, verified: false }
   - { key: discharge_total,   name: Battery Discharge Lifetime, grp: battery, address: 3127, dtype: u32, scale: 0.1, unit: kWh, kind: counter, enabled: false, verified: false }

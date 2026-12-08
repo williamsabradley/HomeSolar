@@ -86,6 +86,7 @@ export const FUNCTION_HELP: [string, string][] = [
   ['integral(x)', 'kWh from a W value, accumulated over time (use kind "counter")'],
   ['delta(x)', 'change since the previous poll'],
   ['prev(x)', 'value at the previous poll'],
+  ['avg_today(x)', 'time-weighted average since local midnight (resets daily)'],
 ];
 
 export const EXAMPLES: { expr: string; label: string; unit: string }[] = [

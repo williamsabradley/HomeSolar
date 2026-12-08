@@ -11,7 +11,8 @@
 //! may divide by zero or reference a missing tag without failing the whole expression.
 //!
 //! Identifiers are tag keys (`[A-Za-z_][A-Za-z0-9_]*`); `pi` and `e` are constants. Functions are
-//! listed in [`FUNCTIONS`]. The stateful functions `integral(x)`, `delta(x)` and `prev(x)` need
+//! listed in [`FUNCTIONS`]. The stateful functions `integral(x)`, `delta(x)`, `prev(x)` and
+//! `avg_today(x)` need
 //! history between evaluations: their arguments are collected into numbered *slots* at parse time
 //! (see [`Expr::slots`]) and the caller supplies each slot's output (see [`Expr::eval_slots`] and
 //! [`SlotState`]). [`Expr::eval`] rejects them with [`EvalError::Stateful`].
@@ -26,6 +27,8 @@ pub enum StateFn {
     Delta,
     /// The argument's value at the previous evaluation.
     Prev,
+    /// Time-weighted average of the argument since local midnight.
+    DayAvg,
 }
 
 impl StateFn {
@@ -34,6 +37,7 @@ impl StateFn {
             StateFn::Integral => "integral",
             StateFn::Delta => "delta",
             StateFn::Prev => "prev",
+            StateFn::DayAvg => "avg_today",
         }
     }
     fn parse(s: &str) -> Option<Self> {
@@ -41,6 +45,7 @@ impl StateFn {
             "integral" => StateFn::Integral,
             "delta" => StateFn::Delta,
             "prev" => StateFn::Prev,
+            "avg_today" => StateFn::DayAvg,
             _ => return None,
         })
     }
@@ -97,6 +102,12 @@ pub const FUNCTIONS: &[(&str, usize, Option<usize>, &str)] = &[
         "stateful: change since the previous poll",
     ),
     ("prev", 1, Some(1), "stateful: value at the previous poll"),
+    (
+        "avg_today",
+        1,
+        Some(1),
+        "stateful: time-weighted average since local midnight",
+    ),
 ];
 
 /// Names that are not tag keys (constants).
@@ -708,7 +719,7 @@ impl Expr {
         out
     }
 
-    /// True if the expression uses `integral`, `delta` or `prev`.
+    /// True if the expression uses `integral`, `delta`, `prev` or `avg_today`.
     pub fn is_stateful(&self) -> bool {
         !self.slots.is_empty()
     }
@@ -719,6 +730,19 @@ impl Expr {
         matches!(self.root, Node::Slot(0))
             && self.slots.len() == 1
             && self.slots[0].func == StateFn::Integral
+    }
+
+    /// The whole expression is `avg_today(x)`: its stored value is today's running average, so
+    /// it can be resumed after a restart from the tag's last value (see [`SlotState::with_avg`]).
+    pub fn is_pure_day_avg(&self) -> bool {
+        matches!(self.root, Node::Slot(0))
+            && self.slots.len() == 1
+            && self.slots[0].func == StateFn::DayAvg
+    }
+
+    /// True if any slot is `avg_today(..)` (its state depends on local midnight).
+    pub fn uses_day_avg(&self) -> bool {
+        self.slots.iter().any(|s| s.func == StateFn::DayAvg)
     }
 
     /// Stateless evaluation. Missing references and NaN/infinite results are errors;
@@ -781,6 +805,19 @@ impl Expr {
 /// Gaps longer than this (s) are not integrated across (the collector was down).
 pub const INTEGRAL_MAX_GAP_S: f64 = 3600.0;
 
+/// Local calendar day of `ts` in `tz` (days since 0001-01-01), the reset key of `avg_today`.
+pub fn local_day(ts: chrono::DateTime<chrono::Utc>, tz: chrono_tz::Tz) -> i64 {
+    use chrono::Datelike;
+    i64::from(ts.with_timezone(&tz).date_naive().num_days_from_ce())
+}
+
+/// Seconds since local midnight of `ts` in `tz`.
+pub fn secs_since_local_midnight(ts: chrono::DateTime<chrono::Utc>, tz: chrono_tz::Tz) -> f64 {
+    use chrono::Timelike;
+    let lt = ts.with_timezone(&tz);
+    f64::from(lt.num_seconds_from_midnight()) + f64::from(lt.nanosecond() % 1_000_000_000) / 1e9
+}
+
 /// History for one stateful call site. Shared by the collector (live) and the server (backfill).
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct SlotState {
@@ -788,29 +825,66 @@ pub struct SlotState {
     pub prev: Option<(f64, f64)>,
     /// Integral accumulator (kWh).
     pub acc: f64,
+    /// `avg_today`: local day being averaged, and its time-weighted area (value x s) and
+    /// covered span (s).
+    pub day: Option<i64>,
+    pub area: f64,
+    pub span: f64,
 }
 
 impl SlotState {
     /// A state whose integral continues from `acc`.
     pub fn with_acc(acc: f64) -> Self {
-        SlotState { prev: None, acc }
+        SlotState {
+            acc,
+            ..Default::default()
+        }
     }
 
-    /// Feed this evaluation's argument value `x` (None = unavailable) at time `t` (seconds) and
-    /// return the slot's output. Samples at or before the previous time are ignored.
-    pub fn step(&mut self, func: StateFn, t: f64, x: Option<f64>) -> Option<f64> {
+    /// An `avg_today` state that continues day `day` from a running average `avg` covering
+    /// `span` seconds (restart, or a backfill starting mid-day).
+    pub fn with_avg(day: i64, avg: f64, span: f64) -> Self {
+        SlotState {
+            day: Some(day),
+            area: avg * span,
+            span,
+            ..Default::default()
+        }
+    }
+
+    fn day_avg(&self) -> Option<f64> {
+        if self.span > 0.0 {
+            Some(self.area / self.span)
+        } else {
+            self.prev.map(|(_, v)| v)
+        }
+    }
+
+    /// Feed this evaluation's argument value `x` (None = unavailable) at time `t` (seconds),
+    /// on local calendar day `day` (see [`local_day`]; only `avg_today` uses it), and return the
+    /// slot's output. Samples at or before the previous time are ignored.
+    pub fn step(&mut self, func: StateFn, t: f64, day: i64, x: Option<f64>) -> Option<f64> {
         let prev = self.prev;
         let x = match x {
             Some(x) if prev.is_none_or(|(pt, _)| t > pt) => x,
-            // No (new) input: integral still reports its total; the others have nothing.
+            // No (new) input: integral still reports its total, avg_today today's average;
+            // the others have nothing.
             _ => {
                 return match func {
                     StateFn::Integral => Some(self.acc),
+                    StateFn::DayAvg if self.day == Some(day) => self.day_avg(),
                     _ => None,
                 }
             }
         };
         self.prev = Some((t, x));
+        if func == StateFn::DayAvg && self.day != Some(day) {
+            // First sample of a new day: the average restarts from it.
+            self.day = Some(day);
+            self.area = 0.0;
+            self.span = 0.0;
+            return Some(x);
+        }
         match func {
             StateFn::Integral => {
                 if let Some((pt, pv)) = prev {
@@ -823,6 +897,16 @@ impl SlotState {
             }
             StateFn::Delta => prev.map(|(_, pv)| x - pv),
             StateFn::Prev => prev.map(|(_, pv)| pv),
+            StateFn::DayAvg => {
+                if let Some((pt, pv)) = prev {
+                    let dt = t - pt;
+                    if dt <= INTEGRAL_MAX_GAP_S {
+                        self.area += (pv + x) / 2.0 * dt;
+                        self.span += dt;
+                    }
+                }
+                self.day_avg()
+            }
         }
     }
 }
@@ -1063,39 +1147,62 @@ mod tests {
         let mut s = SlotState::default();
         let mut out = None;
         for i in 0..=720 {
-            out = s.step(StateFn::Integral, i as f64 * 5.0, Some(1000.0));
+            out = s.step(StateFn::Integral, i as f64 * 5.0, 0, Some(1000.0));
         }
         assert!(close(out.unwrap(), 1.0));
         // Trapezoid: 0 W -> 1000 W over 3600 s = 0.5 kWh.
         let mut s = SlotState::with_acc(10.0);
-        assert_eq!(s.step(StateFn::Integral, 0.0, Some(0.0)), Some(10.0));
+        assert_eq!(s.step(StateFn::Integral, 0.0, 0, Some(0.0)), Some(10.0));
         assert!(close(
-            s.step(StateFn::Integral, 3600.0, Some(1000.0)).unwrap(),
+            s.step(StateFn::Integral, 3600.0, 0, Some(1000.0)).unwrap(),
             10.5
         ));
         // Missing input: total stays; a long gap is not integrated.
         assert!(close(
-            s.step(StateFn::Integral, 3605.0, None).unwrap(),
+            s.step(StateFn::Integral, 3605.0, 0, None).unwrap(),
             10.5
         ));
         assert!(close(
-            s.step(StateFn::Integral, 20000.0, Some(1000.0)).unwrap(),
+            s.step(StateFn::Integral, 20000.0, 0, Some(1000.0)).unwrap(),
             10.5
         ));
         // Repeated timestamps are ignored.
         assert!(close(
-            s.step(StateFn::Integral, 20000.0, Some(5e9)).unwrap(),
+            s.step(StateFn::Integral, 20000.0, 0, Some(5e9)).unwrap(),
             10.5
         ));
 
         let mut d = SlotState::default();
-        assert_eq!(d.step(StateFn::Delta, 0.0, Some(5.0)), None);
-        assert_eq!(d.step(StateFn::Delta, 5.0, Some(8.0)), Some(3.0));
-        assert_eq!(d.step(StateFn::Delta, 10.0, None), None);
-        assert_eq!(d.step(StateFn::Delta, 15.0, Some(7.0)), Some(-1.0));
+        assert_eq!(d.step(StateFn::Delta, 0.0, 0, Some(5.0)), None);
+        assert_eq!(d.step(StateFn::Delta, 5.0, 0, Some(8.0)), Some(3.0));
+        assert_eq!(d.step(StateFn::Delta, 10.0, 0, None), None);
+        assert_eq!(d.step(StateFn::Delta, 15.0, 0, Some(7.0)), Some(-1.0));
+        let mut a = SlotState::default();
+        // Day 1: 10 for 1 h, a ramp to 30 over 30 min (avg 20), then 30 for 30 min -> 17.5.
+        assert_eq!(a.step(StateFn::DayAvg, 0.0, 1, Some(10.0)), Some(10.0));
+        assert_eq!(a.step(StateFn::DayAvg, 3600.0, 1, Some(10.0)), Some(10.0));
+        let v = a.step(StateFn::DayAvg, 5400.0, 1, Some(30.0)).unwrap();
+        assert!((v - 72000.0 / 5400.0).abs() < 1e-12, "{v}");
+        let v = a.step(StateFn::DayAvg, 7200.0, 1, Some(30.0)).unwrap();
+        assert!((v - 17.5).abs() < 1e-12, "{v}");
+        // Missing input keeps reporting today's average.
+        assert!((a.step(StateFn::DayAvg, 7205.0, 1, None).unwrap() - 17.5).abs() < 1e-12);
+        // A long gap is not averaged across.
+        let v = a.step(StateFn::DayAvg, 20000.0, 1, Some(1000.0)).unwrap();
+        assert!((v - 17.5).abs() < 1e-12, "{v}");
+        // New day restarts from the first sample.
+        assert_eq!(a.step(StateFn::DayAvg, 20005.0, 2, Some(4.0)), Some(4.0));
+        assert_eq!(a.step(StateFn::DayAvg, 20010.0, 2, Some(6.0)), Some(5.0));
+        // Missing input on a day without data has nothing.
+        assert_eq!(a.step(StateFn::DayAvg, 20015.0, 3, None), None);
+        // Resuming from a stored average: 10 over 100 s, then 20 for 100 s -> 15.
+        let mut r = SlotState::with_avg(7, 10.0, 100.0);
+        assert_eq!(r.step(StateFn::DayAvg, 500.0, 7, Some(20.0)), Some(10.0));
+        let v = r.step(StateFn::DayAvg, 600.0, 7, Some(20.0)).unwrap();
+        assert!((v - 15.0).abs() < 1e-12, "{v}");
         let mut p = SlotState::default();
-        assert_eq!(p.step(StateFn::Prev, 0.0, Some(5.0)), None);
-        assert_eq!(p.step(StateFn::Prev, 5.0, Some(8.0)), Some(5.0));
+        assert_eq!(p.step(StateFn::Prev, 0.0, 0, Some(5.0)), None);
+        assert_eq!(p.step(StateFn::Prev, 5.0, 0, Some(8.0)), Some(5.0));
     }
 
     #[test]

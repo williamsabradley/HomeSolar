@@ -6,3 +6,4 @@ web/dist
 .e2e/
 .claude/worktrees/
 web/*.tsbuildinfo
+.deployed

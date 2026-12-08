@@ -225,7 +225,16 @@ async fn fault_recovery_ack_rules_summary() {
     assert!(evs[0].cleared_at.is_some());
     assert!(active(&t).await.is_empty());
 
-    // Collector disconnected for longer than 10 s → warning; reconnect clears.
+    // Collector disconnected for longer than disconnect_for_s (set to 10 s here; the default
+    // is 60 s) → warning; reconnect clears.
+    let (s, _) = t
+        .call(
+            "PUT",
+            "/api/events/config",
+            Some(json!({"disconnect_for_s": 10.0})),
+        )
+        .await;
+    assert_eq!(s, 200);
     poll(&t, at(45), &[], false).await;
     assert!(det.step(&t.pool, TZ, at(45)).await.unwrap().is_empty());
     let evs = det.step(&t.pool, TZ, at(56)).await.unwrap();

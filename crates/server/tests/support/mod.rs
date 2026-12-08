@@ -65,9 +65,9 @@ impl TestApp {
             .oneshot(
                 Request::post("/api/auth/login")
                     .header(header::CONTENT_TYPE, "application/json")
-                    .body(Body::from(
-                        format!(r#"{{"username":"{TEST_USER}","password":"{TEST_PASSWORD}"}}"#),
-                    ))
+                    .body(Body::from(format!(
+                        r#"{{"username":"{TEST_USER}","password":"{TEST_PASSWORD}"}}"#
+                    )))
                     .unwrap(),
             )
             .await

@@ -107,7 +107,7 @@ async fn main() -> anyhow::Result<()> {
     common::db::wait_for_schema(&pool).await?;
 
     let mut poller = Poller::new(cfg.timezone);
-    let mut virt = virtuals::Evaluator::new();
+    let mut virt = virtuals::Evaluator::with_timezone(cfg.timezone);
     // Continue counters from what is stored so lifetime totals stay monotonic across restarts.
     match sqlx::query_as::<_, (i32, String, String, chrono::DateTime<Utc>, f64)>(
         "SELECT t.id, t.key, t.kind, l.ts, l.value FROM tag_latest l JOIN tags t ON t.id = l.tag_id",
@@ -116,7 +116,7 @@ async fn main() -> anyhow::Result<()> {
     .await
     {
         Ok(rows) => {
-            virt.restore(rows.iter().map(|r| (r.0, r.4)));
+            virt.restore_at(rows.iter().map(|r| (r.0, Some(r.3), r.4)));
             poller.restore(&rows);
         }
         Err(e) => tracing::warn!("loading latest values failed: {e:#}"),

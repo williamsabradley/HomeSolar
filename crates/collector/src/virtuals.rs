@@ -12,10 +12,13 @@
 //!   (tag id, expression); editing the expression resets it (except from one pure `integral(x)`
 //!   to another, which keeps the total). A `counter` tag whose whole expression is `integral(x)`
 //!   resumes from its last stored value after a restart (see [`Evaluator::restore`]).
+//! - `avg_today(x)` resets at local midnight (the collector's `TZ`). A tag whose whole
+//!   expression is `avg_today(x)` resumes today's average after a restart, weighting its last
+//!   stored value by the time since midnight (see [`Evaluator::restore_at`]).
 use std::collections::{HashMap, HashSet};
 
 use chrono::{DateTime, Utc};
-use common::expr::{Expr, SlotState};
+use common::expr::{local_day, secs_since_local_midnight, Expr, SlotState};
 use common::registers::Tag;
 
 struct Compiled {
@@ -24,14 +27,26 @@ struct Compiled {
     state: Vec<SlotState>,
 }
 
-#[derive(Default)]
 pub struct Evaluator {
     compiled: HashMap<i32, Compiled>,
-    /// Last stored value per virtual tag (from `tag_latest`), consumed when a pure
-    /// `integral(...)` tag is first compiled.
-    restored: HashMap<i32, f64>,
+    /// Last stored value (and its time, when known) per virtual tag (from `tag_latest`),
+    /// consumed when a pure `integral(...)` or `avg_today(...)` tag is first compiled.
+    restored: HashMap<i32, (f64, Option<DateTime<Utc>>)>,
+    /// Timezone of `avg_today`'s midnight reset.
+    tz: chrono_tz::Tz,
     /// (tag id, expression) pairs already warned about.
     warned: HashSet<(i32, String)>,
+}
+
+impl Default for Evaluator {
+    fn default() -> Self {
+        Self {
+            compiled: HashMap::new(),
+            restored: HashMap::new(),
+            warned: HashSet::new(),
+            tz: chrono_tz::UTC,
+        }
+    }
 }
 
 impl Evaluator {
@@ -39,9 +54,27 @@ impl Evaluator {
         Self::default()
     }
 
+    /// An evaluator whose `avg_today` resets at midnight in `tz`.
+    pub fn with_timezone(tz: chrono_tz::Tz) -> Self {
+        Self {
+            tz,
+            ..Self::default()
+        }
+    }
+
     /// Seed integral accumulators from the last stored values `(tag_id, value)`.
     pub fn restore(&mut self, latest: impl IntoIterator<Item = (i32, f64)>) {
-        self.restored.extend(latest);
+        self.restore_at(latest.into_iter().map(|(id, v)| (id, None, v)));
+    }
+
+    /// Like [`Evaluator::restore`], with each value's timestamp, which also lets a pure
+    /// `avg_today(x)` tag stored earlier today continue its average.
+    pub fn restore_at(
+        &mut self,
+        latest: impl IntoIterator<Item = (i32, Option<DateTime<Utc>>, f64)>,
+    ) {
+        self.restored
+            .extend(latest.into_iter().map(|(id, ts, v)| (id, (v, ts))));
     }
 
     fn warn_once(&mut self, t: &Tag, msg: &str) {
@@ -52,7 +85,7 @@ impl Evaluator {
     }
 
     /// Get (compiling or recompiling when the expression changed) the parsed expression.
-    fn compile(&mut self, t: &Tag) {
+    fn compile(&mut self, t: &Tag, now: DateTime<Utc>) {
         let src = t.expression.clone().unwrap_or_default();
         if self
             .compiled
@@ -75,10 +108,19 @@ impl Evaluator {
                     // A restored value is used for the first compile after start only.
                     // Restore only into counters: a gauge's last value is not a stored total.
                     let restored = (t.kind == "counter")
-                        .then(|| self.restored.get(&t.id).copied())
+                        .then(|| self.restored.get(&t.id).map(|r| r.0))
                         .flatten();
                     if let Some(v) = carried.or(restored) {
                         s[0] = SlotState::with_acc(v);
+                    }
+                } else if e.is_pure_day_avg() {
+                    // Today's stored average resumes, weighted by the time it covered.
+                    if let Some(&(v, Some(ts))) = self.restored.get(&t.id) {
+                        let day = local_day(ts, self.tz);
+                        if day == local_day(now, self.tz) {
+                            s[0] =
+                                SlotState::with_avg(day, v, secs_since_local_midnight(ts, self.tz));
+                        }
                     }
                 }
                 s
@@ -114,7 +156,7 @@ impl Evaluator {
         // State of disabled tags is kept (a re-enabled integral continues its total); deleted
         // tags leave a few bytes behind until restart.
         for t in virtual_tags {
-            self.compile(t);
+            self.compile(t, ts);
         }
         let mut order = Vec::new();
         let mut skipped = Vec::new();
@@ -140,6 +182,7 @@ impl Evaluator {
         }
 
         let t_s = ts.timestamp_millis() as f64 / 1000.0;
+        let day = local_day(ts, self.tz);
         let mut out = Vec::with_capacity(order.len());
         for t in order {
             let c = self.compiled.get_mut(&t.id).expect("compiled above");
@@ -151,7 +194,7 @@ impl Evaluator {
                 .enumerate()
                 .map(|(i, st)| {
                     let x = expr.eval_slot_arg(i, &get).ok();
-                    st.step(expr.slots[i].func, t_s, x)
+                    st.step(expr.slots[i].func, t_s, day, x)
                 })
                 .collect();
             match expr.eval_slots(&get, &slot_out) {
@@ -284,6 +327,51 @@ mod tests {
         assert_eq!(ev.warned.len(), 5);
         ev.evaluate(at(5), &virt, &tags, &[(1, 10.0)]);
         assert_eq!(ev.warned.len(), 5);
+    }
+
+    #[test]
+    fn avg_today_resets_and_resumes() {
+        // 2023-11-14 00:00:00 UTC.
+        let mid = |s: i64| DateTime::from_timestamp(1_699_920_000 + s, 0).unwrap();
+        let tags = vec![tag(1, "cost", None)];
+        let virt = vec![tag(20, "avg_cost", Some("avg_today(cost)"))];
+        let mut ev = Evaluator::new();
+        // Restart: 2.0 was stored at 01:00 today, so it stands for the first hour.
+        ev.restore_at([(20, Some(mid(3600)), 2.0)]);
+        assert_eq!(
+            ev.evaluate(mid(3600), &virt, &tags, &[(1, 4.0)]),
+            vec![(20, 2.0)]
+        );
+        // Another hour at 4: (2 * 3600 + 4 * 3600) / 7200.
+        assert_eq!(
+            ev.evaluate(mid(7200), &virt, &tags, &[(1, 4.0)]),
+            vec![(20, 3.0)]
+        );
+        // Midnight resets to the first sample of the new day.
+        assert_eq!(
+            ev.evaluate(mid(86_410), &virt, &tags, &[(1, 9.0)]),
+            vec![(20, 9.0)]
+        );
+        // A value stored on an earlier day is not resumed.
+        let mut ev = Evaluator::new();
+        ev.restore_at([(20, Some(mid(3600)), 2.0)]);
+        assert_eq!(
+            ev.evaluate(mid(90_000), &virt, &tags, &[(1, 5.0)]),
+            vec![(20, 5.0)]
+        );
+        // Midnight is local: 15:50 -> 16:01:40 UTC crosses midnight in Perth (UTC+8) only.
+        let mut ev = Evaluator::with_timezone(chrono_tz::Australia::Perth);
+        ev.evaluate(mid(57_000), &virt, &tags, &[(1, 1.0)]);
+        assert_eq!(
+            ev.evaluate(mid(57_700), &virt, &tags, &[(1, 3.0)]),
+            vec![(20, 3.0)]
+        );
+        let mut ev = Evaluator::new();
+        ev.evaluate(mid(57_000), &virt, &tags, &[(1, 1.0)]);
+        assert_eq!(
+            ev.evaluate(mid(57_700), &virt, &tags, &[(1, 3.0)]),
+            vec![(20, 2.0)]
+        );
     }
 
     #[test]
